@@ -49,41 +49,48 @@ class LFUCache:
 
     def put(self, key, size):
         """
-        Insère ou met à jour un fichier de `size` octets.
-
+        Insère (ou met à jour) un fichier de `size` octets.
         Renvoie (stocké: bool, évincés: list[clé]).
-        Un fichier plus grand que la capacité est refusé sans modification.
+        - fichier plus grand que la capacité : refusé, rien n'est modifié.
+        - sinon on évince en boucle (LFU, puis le moins récent) jusqu'à avoir la place.
         """
-        if size > self.capacity or size < 0:
+        if size > self.capacity:
             return False, []
 
         cnt = 1
         old = self.cacheMap.get(key)
-
         if old is not None:
+            # mise à jour : on retire l'ancienne version, elle repart avec cnt + 1
             cnt = old.cnt + 1
             self._unlink(old)
 
-        evicted = []
-
-        while self.used + size > self.capacity:
-            # Dernier nœud du bucket minimal = victime LFU.
-            # À fréquence égale, on retire le dernier de la liste.
-            victim = self.freqMap[self.minFreq][1].prev
-            evicted.append(victim.key)
-            self._unlink(victim)
+        evicted = self.make_room(size)
 
         node = Node(key, size, cnt)
         self.cacheMap[key] = node
         self.used += size
-
         if not self.freqMap:
             self.minFreq = cnt
         else:
             self.minFreq = min(self.minFreq, cnt)
-
         self._add(node, cnt)
         return True, evicted
+      
+    def make_room(self, size, extra=0):
+        """
+        Évince (LFU, puis le moins récent) jusqu'à ce que used + extra + size <= capacité.
+        `extra` = octets déjà promis à des téléchargements en cours (réservations).
+        Renvoie la liste des clés évincées, ou None si c'est impossible même en vidant
+        tout le cache (dans ce cas RIEN n'est évincé).
+        """
+        if extra + size > self.capacity:
+            return None
+        evicted = []
+        while self.used + extra + size > self.capacity:
+            victim = self.freqMap[self.minFreq][1].prev   # queue du bucket minFreq
+            evicted.append(victim.key)
+            self._unlink(victim)
+        return evicted
 
     def remove(self, key):
         """Supprime un fichier précis. Renvoie True s'il existait."""
