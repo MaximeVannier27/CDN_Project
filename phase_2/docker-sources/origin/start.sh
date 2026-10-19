@@ -19,4 +19,18 @@ for f in /opt/data-src/*; do
     [ ! -e "$target" ] && cp "$f" "$target"
 done
 
+mk() {
+    [ -f "/data/$1" ] || head -c "$2" /dev/urandom > "/data/$1"
+}
+
+mk s1.bin   1048576
+mk s2.bin   1048576
+mk s3.bin   1048576
+mk s4.bin   1048576
+mk k500.bin 512000
+mk m2.bin   2097152
+mk big.bin  6291456
+
+export DATA_DIR=/data
+
 exec python3 /app/app.py
