@@ -25,7 +25,7 @@ from lfu_core import LFUCache
 
 log = logging.getLogger("surrogate.cache")
 
-_OURS = re.compile(r"^[0-9a-f]{64}(\.tmp\.[0-9a-f]+)?$")   # nos fichiers, rien d'autre
+_OURS = re.compile(r"^[0-9a-f]{64}(\.tmp\.[0-9a-f]+)?$")   # ne prends en compte que les fichiers SHA256 ou tmp qu'on a créé (ne va pas supp index.html etc..)
 
 
 class DiskCache:
@@ -51,7 +51,7 @@ class DiskCache:
                 except OSError:
                     pass
 
-    def _path(self, key):
+    def _path(self, key): # traduit une clé hash en le chemin de fichier correspondant
         return os.path.join(self.dir, hashlib.sha256(key.encode()).hexdigest())
 
     def _delete(self, keys):
