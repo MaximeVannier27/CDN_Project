@@ -29,7 +29,7 @@ from disk_cache import DiskCache
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 CACHE_DIR = os.environ.get("CACHE_DIR", "/cache")
-ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://192.168.10.3").rstrip("/")
+ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://1.0.0.1").rstrip("/")
 CACHE_SIZE = int(os.environ.get("CACHE_SIZE", 5 * 1024 * 1024))
 AGING_PERIOD = float(os.environ.get("AGING_PERIOD", 60))
 DEFAULT_IMAGE = os.environ.get("DEFAULT_IMAGE", "error_default.jpg")
