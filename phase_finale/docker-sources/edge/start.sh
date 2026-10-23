@@ -1,8 +1,13 @@
 #!/bin/sh
 set -e
 
+echo $NODE_ID
+
 ip addr add $EDGE_toCLIENT_IP dev eth0
 ip link set eth0 up
+
+ip addr add $EDGE_toORIGIN_IP dev eth1
+ip link set eth1 up
 
 ip route add default via $EDGE_toCLIENT_GATEWAY
 

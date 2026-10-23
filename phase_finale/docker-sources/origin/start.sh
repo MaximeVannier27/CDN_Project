@@ -1,14 +1,14 @@
 #!/bin/sh
 set -e
 
-if [ -n "$ORIGIN_toEDGE_IP" ]; then
-    ip addr add "$ORIGIN_toEDGE_IP" dev eth0
-    ip link set eth0 up
-fi
+echo $NODE_ID
 
-if [ -n "$ORIGIN_toEDGE_GATEWAY" ]; then
-    ip route add default via "$ORIGIN_toEDGE_GATEWAY"
-fi
+ip addr add $ORIGIN_toEDGE_IP dev eth0
+ip link set eth0 up
+
+ip route add default via $ORIGIN_toEDGE_GATEWAY
+
+
 
 mkdir -p /app /data
 
