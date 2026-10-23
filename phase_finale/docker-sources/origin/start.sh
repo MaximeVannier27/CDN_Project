@@ -1,20 +1,73 @@
 #!/bin/sh
 set -e
 
-echo $NODE_ID
+HOST=$(hostname)
+echo "=== Initialisation de la machine : $HOST ==="
 
-ip addr add $ORIGIN_toEDGE_IP dev eth0
-ip link set eth0 up
+# Emplacement du fichier CSV dans le conteneur
+CSV_FILE="/app/plan_adressage.csv"
 
-ip route add default via $ORIGIN_toEDGE_GATEWAY
+# Fonction pour convertir un masque (ex: 255.255.255.0) en notation CIDR (ex: 24)
+mask2cidr() {
+    nbits=0
+    OLDIFS=$IFS
+    IFS=.
+    for dec in $1; do
+        case $dec in
+            255) nbits=$((nbits+8));;
+            254) nbits=$((nbits+7));;
+            252) nbits=$((nbits+6));;
+            248) nbits=$((nbits+5));;
+            240) nbits=$((nbits+4));;
+            224) nbits=$((nbits+3));;
+            192) nbits=$((nbits+2));;
+            128) nbits=$((nbits+1));;
+            0)   nbits=$((nbits+0));;
+        esac
+    done
+    IFS=$OLDIFS
+    echo "$nbits"
+}
 
+if [ -f "$CSV_FILE" ]; then
+    # Recherche toutes les lignes du CSV correspondant au hostname courant
+    # Supporte les séparateurs virgule ou tabulation/espace
+    grep -E "^${HOST}[,\t ]" "$CSV_FILE" | while IFS=',	 ' read -r NODE IFACE IP MASK GW REST; do
+        
+        # Ignorer si la ligne est vide ou mal formée
+        [ -z "$IFACE" ] && continue
 
+        # Conversion du masque en prefix CIDR
+        CIDR=$(mask2cidr "$MASK")
 
-mkdir -p /app /data
+        echo "Configuration de $IFACE : $IP/$CIDR"
 
-[ ! -e /app/app.py ] && cp /opt/app-src/app.py /app/app.py
+        # Activation de l'interface et attribution de l'IP
+        ip link set "$IFACE" up
+        ip addr add "${IP}/${CIDR}" dev "$IFACE"
+
+        # Ajout de la passerelle par défaut si elle est spécifiée dans le CSV
+        if [ -n "$GW" ] && [ "$GW" != "-" ]; then
+            echo "Ajout de la route par défaut via $GW"
+            ip route add default via "$GW" dev "$IFACE" 2>/dev/null || true
+        fi
+    done
+else
+    echo "ERREUR : $CSV_FILE introuvable !"
+    exit 1
+fi
+
+# Copie des fichiers data et app vers un volume accessible depuis l'hôte
+mkdir -p /data /app
+
+for f in /opt/app-src/*; do
+    [ -e "$f" ] || continue
+    target="/app/$(basename "$f")"
+    [ ! -e "$target" ] && cp "$f" "$target"
+done
 
 for f in /opt/data-src/*; do
+    [ -e "$f" ] || continue
     target="/data/$(basename "$f")"
     [ ! -e "$target" ] && cp "$f" "$target"
 done
