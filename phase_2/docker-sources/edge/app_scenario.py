@@ -101,7 +101,7 @@ def bypass(r, size):
 def fetch_from_origin(key):
     url = f"{ORIGIN_URL}/{quote(key)}"
     try:
-        r = requests.get(url, stream=True, timeout=(3, 30))
+        r = requests.get(url, stream=True, timeout=(5, 120))
     except requests.RequestException as exc:
         log.info("ORIGIN-ERROR /%s (%s)", key, exc.__class__.__name__)
         return default_image()
