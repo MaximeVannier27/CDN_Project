@@ -20,5 +20,6 @@ for f in /opt/data-src/*; do
     target="/data/$(basename "$f")"
     [ ! -e "$target" ] && cp "$f" "$target"
 done
+export AGING_PERIOD="${AGING_PERIOD:-3600}"
 
 exec python3 /app/app.py
