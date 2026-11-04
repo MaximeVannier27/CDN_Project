@@ -4,17 +4,20 @@ from flask import Flask, Response, send_file, send_from_directory
 import contextlib
 import threading
 from disk_cache import DiskCache   # adapt to your module's filename
+from werkzeug.security import safe_join
+
 
 app = Flask(__name__)
 
 FILES_DIR = "/data"
+CACHE_DIR = "/cache" 
 DEFAULT_IMAGE = "error_default.jpg"
 ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://1.0.0.1")  
 ORIGIN_TIMEOUT = 5  # seconds
-CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 100 * 1024 * 1024))  # bytes
+CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 5 * 1024 * 1024))  # bytes
 AGING_PERIOD = 60.0  # seconds
 
-cache = DiskCache(FILES_DIR, CACHE_CAPACITY, AGING_PERIOD)
+cache = DiskCache(CACHE_DIR, CACHE_CAPACITY, AGING_PERIOD)
 cache.start_aging_thread()
 
 # One lock per key so the same file isn't downloaded several times at once
@@ -97,21 +100,36 @@ def fetch_from_origin(key):
     return serve(f, key) if f else None
 
 
+def tag(resp, state):
+    """ajout d'un en-tête HTTP personnalisé (hit, miss, local, default).
+    permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas"""
+    resp.headers["X-Cache"] = state
+    return resp
+
+@app.route("/", defaults={"filename": "index.html"}) #dans le cas ou on a juste / (racine du site) on renvoie index.html   
 @app.route("/<path:filename>")
 def get_file(filename):
+
+    #verifie en local si le fichier est present avant de demander au serveur origin
+    local = safe_join(FILES_DIR, filename)
+    if local and os.path.isfile(local):
+        return tag(send_from_directory(FILES_DIR, filename), "LOCAL")
+
     f = cache.open(filename)   # <- l'incrementation du hit se fait la si le fichier est trouve          
     if f:
-        return serve(f, filename)
+        return tag(serve(f, filename), "HIT")
 
     with key_lock(filename):
         f = cache.open(filename)            # re-check: another thread may have fetched it
         if f:
-            return serve(f, filename)
+            return tag(serve(f, filename), "HIT")
         response = fetch_from_origin(filename)
         if response:
-            return response
+            return tag(response, "MISS")
 
-    return send_from_directory(FILES_DIR, DEFAULT_IMAGE), 404
+    resp = send_from_directory(FILES_DIR, DEFAULT_IMAGE)
+    resp.status_code = 404
+    return tag(resp, "DEFAULT")
 
 
 if __name__ == "__main__":
