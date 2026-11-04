@@ -1,19 +1,16 @@
-
 """
-Noyau LFU à buckets (listes doublement chaînées), capacité en OCTETS.
+Noyau LFU à buckets (listes doublement chaînées), capacité en bytes.
 
-- Aucun thread, aucun disque : uniquement la logique et les métadonnées.
-- get / put / remove en O(1) en temps moyen, hors recalcul de minFreq
-  et évictions.
-- À fréquence égale, l'éviction retire le dernier nœud du bucket.
-- put() renvoie (stocké, clés évincées).
+- un noeud = (key,taille_fichier,cnt (freq), pointeurs suivants/précédents)
+- get / put / remove / age / make_room (méthodes publiques)
+- À fréquence égale, l'éviction retire le dernier nœud du bucket (LRU).
 
-Vieillissement :
+Stratégie de vieillissement :
 - age() divise les fréquences par 2 (division entière).
 - Les nœuds de l'ancienne fréquence la plus élevée passent en premier
   dans chaque bucket fusionné.
 - L'ordre interne de chaque ancien bucket est conservé.
-- Les nœuds de fréquence 0 peuvent être purgés avant le vieillissement.
+
 """
 
 
@@ -32,11 +29,11 @@ class LFUCache:
     def __init__(self, capacity):
         self.capacity = capacity
         self.used = 0
-        self.cacheMap = {}   # clé -> Node
-        self.freqMap = {}    # fréquence -> (head, tail)
+        self.cacheMap = {}   # dictionnaire clé -> nœud
+        self.freqMap = {}    # dictionnaire fréquence -> (head, tail)
         self.minFreq = 0
 
-    # ------------------------------------------------------------ API publique
+    # ------------------------------------------------------------ méthodes publiques
 
     def get(self, key):
         """Hit : incrémente la fréquence. Miss : renvoie False."""
@@ -52,23 +49,28 @@ class LFUCache:
         Insère (ou met à jour) un fichier de `size` octets.
         Renvoie (stocké: bool, évincés: list[clé]).
         - fichier plus grand que la capacité : refusé, rien n'est modifié.
-        - sinon on évince en boucle (LFU, puis le moins récent) jusqu'à avoir la place.
+        - sinon on supprime les fichiers en boucle (LFU, puis le moins récent) jusqu'à avoir la place.
         """
+
+        #fichier trop grand
         if size > self.capacity:
             return False, []
 
         cnt = 1
+        # mise à jour : on retire l'ancienne version, elle repart avec cnt + 1
         old = self.cacheMap.get(key)
         if old is not None:
-            # mise à jour : on retire l'ancienne version, elle repart avec cnt + 1
             cnt = old.cnt + 1
             self._unlink(old)
 
+        # liste des fichiers évincés 
         evicted = self.make_room(size)
 
+        # insertion du nouveau fichier dans le cache
         node = Node(key, size, cnt)
         self.cacheMap[key] = node
         self.used += size
+        # mise à jour de minFreq : si le cache était vide sinon on prend le min
         if not self.freqMap:
             self.minFreq = cnt
         else:
@@ -93,17 +95,17 @@ class LFUCache:
         return evicted
 
     def remove(self, key):
-        """Supprime un fichier précis. Renvoie True s'il existait."""
+        """Supprime un fichier précis. Renvoie True s'il existait.
+           pour permettre à la classe DiskCache de supprimer le fichier correspondant."""
         node = self.cacheMap.get(key)
         if node is None:
             return False
-
         self._unlink(node)
         return True
 
     def age(self, purge=True):
         """
-        Vieillissement périodique.
+        Vieillissement périodique
 
         1. Si purge=True, supprime les nœuds déjà à fréquence 0.
         2. Divise toutes les fréquences par 2.
@@ -119,17 +121,14 @@ class LFUCache:
 
             nouveau freq 3 : A -> B -> C -> D
 
-        Renvoie les clés purgées pour permettre à la couche disque
+        Renvoie les clés purgées pour permettre à la classe DiskCache
         de supprimer les fichiers correspondants.
-
-        Complexité : O(n + B log B), où B est le nombre de fréquences
-        distinctes et n le nombre de nœuds.
         """
         purged = []
 
         # Purge avant la division, comme dans la version initiale.
         if purge and 0 in self.freqMap:
-            head, tail = self.freqMap[0]
+            head, tail = self.freqMap[0] # 1er bucket à freq 0
             node = head.next
 
             while node is not tail:
@@ -138,29 +137,29 @@ class LFUCache:
                 self._unlink(node)
                 node = nxt
 
-        # Parcours des fréquences en ordre décroissant.
-        # Pour une même nouvelle fréquence, les anciennes fréquences
-        # les plus élevées sont donc ajoutées en premier.
+        
+        
         groups = {}
-
+        # Parcours des fréquences en ordre décroissant.
+        # Pour une même nouvelle fréquence, les anciennes fréquences les plus élevées sont donc ajoutées en premier.
         for freq in sorted(self.freqMap, reverse=True):
             head, tail = self.freqMap[freq]
             nodes = []
-
             node = head.next
             while node is not tail:
                 nodes.append(node)
                 node = node.next
 
             new_freq = freq // 2
-
+            
             if new_freq not in groups:
                 groups[new_freq] = []
-
+            
             groups[new_freq].extend(nodes)
 
         # Reconstruction des buckets.
         # _add insère en tête : on parcourt donc chaque groupe à l'envers.
+        
         self.freqMap = {}
 
         for new_freq, nodes in groups.items():
@@ -178,7 +177,7 @@ class LFUCache:
     def __len__(self):
         return len(self.cacheMap)
 
-    # ------------------------------------------------------------- internes
+    # ------------------------------------------------------------- méthodes internes 
 
     def _add(self, node, freq):
         """
@@ -239,38 +238,3 @@ class LFUCache:
 
         self._add(node, node.cnt)
 
-    # ---------------------------------------------------------- vérification
-
-    def check_invariants(self):
-        """Lève AssertionError si la structure du cache est incohérente."""
-        seen = {}
-
-        for freq, (head, tail) in self.freqMap.items():
-            assert head.next is not tail, (
-                f"bucket {freq} vide mais présent"
-            )
-
-            node = head.next
-
-            while node is not tail:
-                assert node.cnt == freq, "nœud dans le mauvais bucket"
-                assert node.next.prev is node and node.prev.next is node, (
-                    "chaînage cassé"
-                )
-                assert node.key not in seen, "nœud présent deux fois"
-
-                seen[node.key] = node
-                node = node.next
-
-        assert seen == self.cacheMap, (
-            "cacheMap et buckets différents"
-        )
-        assert self.used == sum(n.size for n in seen.values()), (
-            "octets mal comptés"
-        )
-        assert self.used <= self.capacity, "capacité dépassée"
-
-        if self.freqMap:
-            assert self.minFreq == min(self.freqMap), "minFreq faux"
-        else:
-            assert self.minFreq == 0 and not self.cacheMap
