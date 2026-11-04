@@ -4,15 +4,32 @@ Cache disque thread-safe pour le surrogate : relie le noyau LFU (lfu_core.py) au
 - Un SEUL verrou protège le noyau, le compteur de réservations et les opérations sur les
   fichiers du cache. Chaque section critique dure quelques microsecondes : le téléchargement
   depuis l'origin et l'envoi au client se font HORS verrou.
-- Cycle d'un miss :   reserve(taille)  ->  écriture dans un fichier temporaire  ->  commit()
-                      (ou release(taille) si le téléchargement échoue)
-  reserve() évince d'avance (LFU) et « promet » la place, donc deux téléchargements
-  simultanés ne peuvent pas dépasser la capacité.
-- Un fichier évincé pendant qu'un client le reçoit n'est pas un problème sous Linux :
-  open() renvoie un descripteur, et le fichier reste lisible jusqu'à sa fermeture même
-  après os.remove(). Pas besoin de compteur d'« épinglage ».
 - Les fichiers sont nommés par le SHA-256 de leur chemin : pas de traversée de répertoire,
   pas de souci de caractères spéciaux.
+- Cache hit:
+    open(key)
+    ↓
+    LFU trouve la clé
+    ↓
+    fréquence augmentée
+    ↓
+    fichier ouvert
+- Cache miss reussi:
+    open(key) renvoie None
+    ↓
+    reserve(size)
+    ↓
+    téléchargement dans un fichier temporaire
+    ↓
+    commit(key, tmp, size)
+    ↓
+    fichier déplacé définitivement dans le cache
+- Cache miss échoué (fichier trop gros ou téléchargement raté) :
+    reserve(size)
+    ↓
+    téléchargement échoué
+    ↓
+    release(size)
 """
 import hashlib
 import logging
@@ -34,7 +51,7 @@ class DiskCache:
         self.capacity = capacity
         self.aging_period = aging_period
         self.core = LFUCache(capacity)
-        self.lock = threading.Lock()
+        self.lock = threading.Lock() #empeche 2 threads de modifier le cache en même temps
         self.reserved = 0                 # octets promis aux téléchargements en cours
         self._stop = threading.Event()
         self._wipe()
@@ -84,7 +101,7 @@ class DiskCache:
         Si True, il FAUT appeler commit() ou release().
         """
         with self.lock:
-            evicted = self.core.make_room(size, extra=self.reserved)
+            evicted = self.core.make_room(size, extra=self.reserved) # extra pour telechargement en cours
             if evicted is None:
                 return False
             self._delete(evicted)
@@ -99,7 +116,8 @@ class DiskCache:
             self.reserved -= size
 
     def tmp_path(self, key):
-        """Fichier temporaire où écrire le téléchargement avant commit()."""
+        """Fichier temporaire où écrire le téléchargement avant commit().
+        pour éviter qu'un autre client lise un fichier à moitié écrit. """
         return self._path(key) + ".tmp." + uuid.uuid4().hex[:8]
 
     def commit(self, key, tmp, size):
@@ -128,6 +146,7 @@ class DiskCache:
         return purged
 
     def start_aging_thread(self):
+        "thread périodique pour vieillir le cache automatiquement"
         def loop():
             while not self._stop.wait(self.aging_period):
                 self.age()

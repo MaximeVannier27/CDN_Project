@@ -18,7 +18,7 @@ class Node:
     __slots__ = ("key", "size", "cnt", "prev", "next")
 
     def __init__(self, key, size, cnt=1):
-        self.key = key
+        self.key = key #chemin du fichier
         self.size = size
         self.cnt = cnt
         self.prev = None
