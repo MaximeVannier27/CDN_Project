@@ -20,23 +20,25 @@ AGING_PERIOD = 60.0  # seconds
 cache = DiskCache(CACHE_DIR, CACHE_CAPACITY, AGING_PERIOD)
 cache.start_aging_thread()
 
-# One lock per key so the same file isn't downloaded several times at once
-_inflight = {}                    # key -> [lock, number of threads using it]
+# Un lock par clé pour éviter que plusieurs threads fetch le fichier en même temps
+# les clés sont supprimées si aucun thread n'attend pour dl le fichier(quand le dernier thread sort du lock)
+_inflight = {}                    # clé -> [lock, nombre de threads en attente]
 _inflight_guard = threading.Lock()
 
 
 @contextlib.contextmanager
 def key_lock(key):
+    """Lock qui permet d'empêcher les threads de fetch le même fichier en même temps."""
     with _inflight_guard:
         entry = _inflight.setdefault(key, [threading.Lock(), 0])
-        entry[1] += 1             # register BEFORE waiting on the lock
+        entry[1] += 1             # rejoint la file d'attente avant de prendre le lock
     try:
         with entry[0]:
             yield
     finally:
         with _inflight_guard:
             entry[1] -= 1
-            if entry[1] == 0:     # last one out removes the entry
+            if entry[1] == 0:     # si plus personne n'attendais tu supprimes la clé du dictionnaire
                 del _inflight[key]
 
 
@@ -44,9 +46,9 @@ def serve(f, key):
     # Werkzeug closes the file object once the response has been sent
     return send_file(f, download_name=key)
 
-
+# fonction à probablement supprimer car elle transforme le serveur en proxy et c'est pas trop ce qu'on veut
 def stream_through(resp):
-    """Serve a file straight from the origin without storing it (too big for the cache)."""
+    """buffering des fichiers envoyés par le serveur origin pou les transmettre sans les ajouter au cache"""
     try:
         yield from resp.iter_content(chunk_size=8192)
     finally:
@@ -54,7 +56,7 @@ def stream_through(resp):
 
 
 def fetch_from_origin(key):
-    """Returns a Flask response, or None if the origin can't provide the file."""
+    """récupère un fichier depuis le serveur origin et le met dans le cache, sinon renvoie None si le fichier n'existe pas sur le serveur origin ou si une erreur est survenue"""
     try:
         resp = requests.get(f"{ORIGIN_URL}/{key}", timeout=ORIGIN_TIMEOUT, stream=True)
     except requests.RequestException:
@@ -70,12 +72,13 @@ def fetch_from_origin(key):
         resp.close()
         return None
 
-    # 1. Reserve space (evicts LFU entries if needed)
+    # 1. Réservation de l'espace dans le cache (purge LFU si nécessaire)
+    # à potentiellement changer pour enlever stream_through
     if not cache.reserve(size):
-        # File larger than the whole cache: serve it without storing it
+        # si le fichier est trop gros pour le cache, on le transmet directement depuis le buffer sans l'ajouter au cache
         return Response(stream_through(resp), content_type=resp.headers.get("Content-Type"))
 
-    # 2. Download into a temp file, outside any cache lock
+    # 2. téléchargement du contenu dans un fichier temporaire pour éviter qu'un client ne récupère le fichier incomplet
     tmp = cache.tmp_path(key)
     try:
         written = 0
@@ -95,20 +98,22 @@ def fetch_from_origin(key):
     finally:
         resp.close()
 
-    # 3. Atomic rename + register in the cache; returns an open file for this first client
+    # 3. Renommage du fichier temporaire pour le mettre dans le cache et le renvoyer au client
     f = cache.commit(key, tmp, size)
     return serve(f, key) if f else None
 
 
 def tag(resp, state):
     """ajout d'un en-tête HTTP personnalisé (hit, miss, local, default).
-    permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas"""
+    permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas, affiche dans le terminal du serveur"""
     resp.headers["X-Cache"] = state
     return resp
 
 @app.route("/", defaults={"filename": "index.html"}) #dans le cas ou on a juste / (racine du site) on renvoie index.html   
 @app.route("/<path:filename>")
 def get_file(filename):
+    """ Renvoie le fichier demandé, soit depuis le cache, soit depuis le serveur origin.
+        Si le fichier n'existe pas, renvoie une image par défaut (404)."""
 
     #verifie en local si le fichier est present avant de demander au serveur origin
     local = safe_join(FILES_DIR, filename)
@@ -119,8 +124,8 @@ def get_file(filename):
     if f:
         return tag(serve(f, filename), "HIT")
 
-    with key_lock(filename):
-        f = cache.open(filename)            # re-check: another thread may have fetched it
+    with key_lock(filename): # ce lock permet d'éviter deux téléchargement simultanés
+        f = cache.open(filename)            # vérifie que depuis l'attente du lock un autre thread n'a pas déjà fetch le fichier et l'a mis dans le cache
         if f:
             return tag(serve(f, filename), "HIT")
         response = fetch_from_origin(filename)
