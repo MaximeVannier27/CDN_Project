@@ -68,7 +68,8 @@ class DiskCache:
                 except OSError:
                     pass
 
-    def _path(self, key): # traduit une clé hash en le chemin de fichier correspondant
+    def _path(self, key):
+        """Traduit nom de fichier logique (ex: "image.jpg") en nom de fichier physique (ex: "cache/3a7bd3e2360a3d80c5f1g7h8i9j0")"""
         return os.path.join(self.dir, hashlib.sha256(key.encode()).hexdigest())
 
     def _delete(self, keys):
