@@ -92,7 +92,13 @@ class DiskCache:
             except FileNotFoundError:           # incohérence disque/mémoire : on se corrige
                 self.core.remove(key)
                 return None
-
+    def purge(self, key):
+        """Supprime un fichier du cache (noyau + disque). Renvoie True s'il y était."""
+        with self.lock:
+            if not self.core.remove(key):
+                return False
+            self._delete([key])
+            return True
     # ------------------------------------------------------------------ écriture
     def reserve(self, size):
         """

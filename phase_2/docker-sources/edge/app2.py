@@ -25,6 +25,12 @@ cache.start_aging_thread()
 _inflight = {}                    # clé -> [lock, nombre de threads en attente]
 _inflight_guard = threading.Lock()
 
+class FetchError(Exception):
+    """Exception levée lorsqu'un téléchargement depuis l'origin échoue avec code HTTP."""
+    def __init__(self,status,reason):
+        super().__init__(reason) 
+        self.status = status
+        self.reason = reason 
 
 @contextlib.contextmanager
 def key_lock(key):
@@ -54,29 +60,51 @@ def stream_through(resp):
     finally:
         resp.close()
 
+##################  GESTION D'ERREUR ##################################
+def tag(resp, state):
+    """ajout d'un en-tête HTTP personnalisé (hit, miss, local, default).
+    permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas, affiche dans le terminal du serveur"""
+    resp.headers["X-Cache"] = state
+    return resp
+
+def error_response(status, reason):
+    "en tête avec code http et message d'erreur"
+    resp = Response(f"{status} | {reason}\n",status = status, mimetype = "text/plain") 
+    resp.headers["X-Error-Reason"] = reason 
+    return tag(resp,"ERROR")
 
 def fetch_from_origin(key):
-    """récupère un fichier depuis le serveur origin et le met dans le cache, sinon renvoie None si le fichier n'existe pas sur le serveur origin ou si une erreur est survenue"""
+    """récupère un fichier depuis le serveur origin et le met dans le cache,
+     sinon renvoie None si le fichier n'existe pas sur le serveur origin (404)
+      ou leve FetchError pour gerer les autres cause d'echec"""
     try:
         resp = requests.get(f"{ORIGIN_URL}/{key}", timeout=ORIGIN_TIMEOUT, stream=True)
     except requests.RequestException:
-        return None
+        raise FetchError(502,"Origin server inaccessible")
 
-    if resp.status_code != 200:
-        resp.close()
-        return None
-
+    if resp.status_code == 404: #pour fichier introuvable de l'origin
+       resp.close()
+       return None
+    if resp.status_code != 200: #erreur interne dans serveur
+       resp.close()
+       raise FetchError(502, f"L'origin a répondu HTTP {resp.status_code}")
     try:
         size = int(resp.headers["Content-Length"])
     except (KeyError, ValueError):
         resp.close()
         return None
 
+    if size > cache.capacity: # on verifie avant le reserve 
+        resp.close()
+        raise FetchError(507, "Fichier trop volumineux")
+
     # 1. Réservation de l'espace dans le cache (purge LFU si nécessaire)
     # à potentiellement changer pour enlever stream_through
     if not cache.reserve(size):
         # si le fichier est trop gros pour le cache, on le transmet directement depuis le buffer sans l'ajouter au cache
-        return Response(stream_through(resp), content_type=resp.headers.get("Content-Type"))
+        #return Response(stream_through(resp), content_type=resp.headers.get("Content-Type"))
+        resp.close()
+        raise FetchError(503, "Cache complet, réessayez plus tard")
 
     # 2. téléchargement du contenu dans un fichier temporaire pour éviter qu'un client ne récupère le fichier incomplet
     tmp = cache.tmp_path(key)
@@ -94,7 +122,7 @@ def fetch_from_origin(key):
             os.remove(tmp)
         except OSError:
             pass
-        return None
+        raise FetchError(502,"Téléchargement depuis l'origin échoué ou interrompu")
     finally:
         resp.close()
 
@@ -103,11 +131,7 @@ def fetch_from_origin(key):
     return serve(f, key) if f else None
 
 
-def tag(resp, state):
-    """ajout d'un en-tête HTTP personnalisé (hit, miss, local, default).
-    permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas, affiche dans le terminal du serveur"""
-    resp.headers["X-Cache"] = state
-    return resp
+
 
 @app.route("/", defaults={"filename": "index.html"}) #dans le cas ou on a juste / (racine du site) on renvoie index.html   
 @app.route("/<path:filename>")
@@ -128,7 +152,10 @@ def get_file(filename):
         f = cache.open(filename)            # vérifie que depuis l'attente du lock un autre thread n'a pas déjà fetch le fichier et l'a mis dans le cache
         if f:
             return tag(serve(f, filename), "HIT")
-        response = fetch_from_origin(filename)
+        try:
+            response = fetch_from_origin(filename)
+        except FetchError as e:
+            return error_response(e.status, e.reason)
         if response:
             return tag(response, "MISS")
 
@@ -136,6 +163,16 @@ def get_file(filename):
     resp.status_code = 404
     return tag(resp, "DEFAULT")
 
+@app.route("/purge/<path:name>", methods=["POST"])
+def purge(name):
+    """Appelé par l'origin quand un fichier a été remplacé : retire l'ancienne version du cache."""
+    with key_lock(name): # evite le cas ou le fichier est en cours de telechargement pour suppr après
+        purged = cache.purge(name)
+    if purged:
+        msg = "purged"
+    else:
+        msg = "not in cache"
+    return Response(f"200 | {msg}\n", status=200, mimetype="text/plain")
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=80, threaded=True, debug=False)
