@@ -12,8 +12,8 @@ app = Flask(__name__)
 FILES_DIR = "/data"
 CACHE_DIR = "/cache" 
 DEFAULT_IMAGE = "error_default.jpg"
-ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://1.0.0.1")  
-ORIGIN_TIMEOUT = 5  # seconds
+ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://100.100.100.1")  
+ORIGIN_TIMEOUT = (5, 30)  # 5s connexion, 30s par lecture de bloc
 CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 5 * 1024 * 1024))  # bytes
 AGING_PERIOD = 60.0  # seconds
 
@@ -133,7 +133,10 @@ def fetch_from_origin(key):
 
 
 
-@app.route("/", defaults={"filename": "index.html"}) #dans le cas ou on a juste / (racine du site) on renvoie index.html   
+@app.route("/")
+def index():
+    return get_file("index.html")
+
 @app.route("/<path:filename>")
 def get_file(filename):
     """ Renvoie le fichier demandé, soit depuis le cache, soit depuis le serveur origin.
@@ -175,4 +178,4 @@ def purge(name):
     return Response(f"200 | {msg}\n", status=200, mimetype="text/plain")
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=80, threaded=True, debug=False)
+    app.run(host="0.0.0.0", port=80, threaded=True, debug=False, use_reloader=False)

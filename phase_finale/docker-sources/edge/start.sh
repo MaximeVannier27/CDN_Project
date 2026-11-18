@@ -60,27 +60,28 @@ fi
 # Désactiver le filtrage strict des paquets (rp_filter)
 sysctl -w net.ipv4.conf.all.rp_filter=0 2>/dev/null || true
 sysctl -w net.ipv4.conf.eth0.rp_filter=0 2>/dev/null || true
+sysctl -w net.ipv4.conf.eth1.rp_filter=0 2>/dev/null || true
 
 # Empêcher les conteneurs de répondre aux requêtes ARP pour l'IP de la loopback
 sysctl -w net.ipv4.conf.all.arp_ignore=1 2>/dev/null || true
 sysctl -w net.ipv4.conf.all.arp_announce=2 2>/dev/null || true
 
-#CONFIGURATION FRR
-echo "=== Génération dynamique de la configuration FRR (iBGP AS 100) ==="
 
-# Extraction de l'IP orientée Client (eth0) et de sa Gateway (le routeur CDN) depuis le CSV
-TRANSIT_IP=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth0" {print $3}' "$CSV_FILE")
-BGP_NEIGHBOR=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth0" {print $5}' "$CSV_FILE")
+#CONFIGURATION FRR & ROUTAGE SO
+case "$HOST" in
+    SE*)
+        echo "=== Génération dynamique de la configuration FRR (iBGP AS 100) ==="
 
-LOCAL_AS="100" # AS Unique pour tout le CDN
+        TRANSIT_IP=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth0" {gsub(/\r/,""); print $3}' "$CSV_FILE")
+        BGP_NEIGHBOR=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth0" {gsub(/\r/,""); print $5}' "$CSV_FILE")
+        ETH1_IP=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth1" {gsub(/\r/,""); print $3}' "$CSV_FILE")
 
-# On vérifie que la variable BGP_NEIGHBOR n'est ni vide, ni un tiret "-" (si vous utilisez - pour indiquer l'absence de gateway)
-if [ -n "$TRANSIT_IP" ] && [ -n "$BGP_NEIGHBOR" ] && [ "$BGP_NEIGHBOR" != "-" ]; then
-    echo "Configuration iBGP : AS $LOCAL_AS, Router-ID $TRANSIT_IP, Voisin $BGP_NEIGHBOR"
-    
-    mkdir -p /etc/frr
-    
-    cat <<EOF > /etc/frr/frr.conf
+        LOCAL_AS="100"
+
+        if [ -n "$TRANSIT_IP" ] && [ -n "$BGP_NEIGHBOR" ] && [ "$BGP_NEIGHBOR" != "-" ]; then
+            echo "Configuration iBGP : AS $LOCAL_AS, Router-ID $TRANSIT_IP, Voisin $BGP_NEIGHBOR"
+            mkdir -p /etc/frr
+            cat <<EOF > /etc/frr/frr.conf
 frr defaults traditional
 hostname $HOST
 log syslog informational
@@ -92,6 +93,7 @@ router bgp $LOCAL_AS
  bgp router-id $TRANSIT_IP
  neighbor $BGP_NEIGHBOR remote-as $LOCAL_AS
  neighbor $BGP_NEIGHBOR description Routeur-CDN
+ neighbor $BGP_NEIGHBOR update-source eth0
  timers bgp 3 9
  !
  address-family ipv4 unicast
@@ -99,13 +101,21 @@ router bgp $LOCAL_AS
  exit-address-family
 !
 EOF
+            chown -R frr:frr /etc/frr
+            sed -i 's/bgpd=no/bgpd=yes/g' /etc/frr/daemons
+            /usr/lib/frr/frrinit.sh start
+        else
+            echo "ATTENTION : Impossible d'extraire les informations BGP (IP ou Gateway manquante sur eth0) pour $HOST"
+        fi
 
-    chown -R frr:frr /etc/frr
-    sed -i 's/bgpd=no/bgpd=yes/g' /etc/frr/daemons
-    /usr/lib/frr/frrinit.sh start
-else
-    echo "ATTENTION : Impossible d'extraire les informations BGP (IP ou Gateway manquante sur eth0) pour $HOST"
-fi
+        # Route dédiée vers le Serveur Origine (SO) via eth1
+        if [ -n "$ETH1_IP" ]; then
+            PREFIX=$(echo "$ETH1_IP" | cut -d. -f1-3)
+            SO_GW=$(awk -F',' -v p="$PREFIX." '$1 ~ /^CDN/ && index($3, p)==1 {gsub(/\r/,""); print $3; exit}' "$CSV_FILE")
+            [ -n "$SO_GW" ] && ip route add 100.100.100.0/24 via "$SO_GW" dev eth1 2>/dev/null || true
+        fi
+    ;;
+esac
 
 
 # Copie des fichiers data et app vers un volume accessible depuis l'hôte
