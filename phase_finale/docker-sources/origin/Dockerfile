@@ -1,5 +1,5 @@
 FROM python:3.12-alpine
-RUN apk add --no-cache iproute2 curl
+RUN apk add --no-cache iproute2 curl ethtool
 RUN pip install --no-cache-dir flask requests
 WORKDIR /app
 COPY app.py /opt/app-src/app.py

@@ -57,4 +57,6 @@ else
     exit 1
 fi
 
+ethtool -K eth0 tso off gso off gro off 2>/dev/null || true
+
 exec /bin/sh

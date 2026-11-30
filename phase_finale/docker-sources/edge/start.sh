@@ -66,6 +66,11 @@ sysctl -w net.ipv4.conf.eth1.rp_filter=0 2>/dev/null || true
 sysctl -w net.ipv4.conf.all.arp_ignore=1 2>/dev/null || true
 sysctl -w net.ipv4.conf.all.arp_announce=2 2>/dev/null || true
 
+# Désactivation de l'offloading pour éviter de saturer les files Cisco Dynamips
+for iface in eth0 eth1; do
+    ethtool -K "$iface" tso off gso off gro off 2>/dev/null || true
+done
+
 
 #CONFIGURATION FRR & ROUTAGE SO
 case "$HOST" in
@@ -94,7 +99,7 @@ router bgp $LOCAL_AS
  neighbor $BGP_NEIGHBOR remote-as $LOCAL_AS
  neighbor $BGP_NEIGHBOR description Routeur-CDN
  neighbor $BGP_NEIGHBOR update-source eth0
- timers bgp 3 9
+ timers bgp 10 30
  !
  address-family ipv4 unicast
   network 100.0.0.1/32

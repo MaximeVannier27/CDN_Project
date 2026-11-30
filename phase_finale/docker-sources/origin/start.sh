@@ -57,6 +57,8 @@ else
     exit 1
 fi
 
+ethtool -K eth0 tso off gso off gro off 2>/dev/null || true
+
 # Copie des fichiers data et app vers un volume accessible depuis l'hôte
 mkdir -p /data /app
 
