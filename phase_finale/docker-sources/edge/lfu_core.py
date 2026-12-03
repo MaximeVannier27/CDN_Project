@@ -103,7 +103,7 @@ class LFUCache:
         self._unlink(node)
         return True
 
-    def age(self, purge=True):
+    def age(self, purge=False):
         """
         Vieillissement périodique
 

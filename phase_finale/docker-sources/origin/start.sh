@@ -80,13 +80,11 @@ mk() {
     [ -f "/data/$1" ] || head -c "$2" /dev/urandom > "/data/$1"
 }
 
-mk s1.bin   1048576
-mk s2.bin   1048576
-mk s3.bin   1048576
-mk s4.bin   1048576
+mk k5.bin   5120
+mk k20.bin  20480
+mk k50.bin  51200
+mk k100.bin 102400
 mk k500.bin 512000
-mk m2.bin   2097152
-mk big.bin  6291456 # lui ne devrait pas marcher dans le cache de 5Mo
 
 export DATA_DIR=/data
 

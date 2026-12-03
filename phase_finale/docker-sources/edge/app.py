@@ -1,4 +1,5 @@
 import os
+import logging
 import requests
 from flask import Flask, Response, send_file, send_from_directory
 import contextlib
@@ -7,6 +8,11 @@ from disk_cache import DiskCache   # adapt to your module's filename
 from werkzeug.security import safe_join
 
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
 app = Flask(__name__)
 
 FILES_DIR = "/data"
@@ -14,7 +20,7 @@ CACHE_DIR = "/cache"
 DEFAULT_IMAGE = "error_default.jpg"
 ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://100.100.100.1")  
 ORIGIN_TIMEOUT = (5, 30)  # 5s connexion, 30s par lecture de bloc
-CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 5 * 1024 * 1024))  # bytes
+CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 100* 1024))  # 100 ko
 AGING_PERIOD = 60.0  # seconds
 
 cache = DiskCache(CACHE_DIR, CACHE_CAPACITY, AGING_PERIOD)
