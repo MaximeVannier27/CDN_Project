@@ -83,6 +83,7 @@ mk() {
 mk k5.bin   5120
 mk k20.bin  20480
 mk k50.bin  51200
+mk k80.bin  81920
 mk k100.bin 102400
 mk k500.bin 512000
 
