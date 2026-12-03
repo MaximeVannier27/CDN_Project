@@ -65,6 +65,7 @@ def tag(resp, state):
     """ajout d'un en-tête HTTP personnalisé (hit, miss, local, default).
     permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas, affiche dans le terminal du serveur"""
     resp.headers["X-Cache"] = state
+    resp.headers["X-Served-By"] = os.environ.get("HOSTNAME", "?")
     return resp
 
 def error_response(status, reason):
