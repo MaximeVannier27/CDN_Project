@@ -1,12 +1,13 @@
 import os
 import logging
+import random
 import requests
 from flask import Flask, Response, send_file, send_from_directory
 import contextlib
 import threading
-from disk_cache import DiskCache   # adapt to your module's filename
+from disk_cache import DiskCache
 from werkzeug.security import safe_join
-
+import peers 
 
 logging.basicConfig(
     level=logging.INFO,
@@ -21,10 +22,14 @@ DEFAULT_IMAGE = "error_default.jpg"
 ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://100.100.100.1")  
 ORIGIN_TIMEOUT = (5, 30)  # 5s connexion, 30s par lecture de bloc
 CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 100* 1024))  # 100 ko
+PEER_TIMEOUT = (1, 10)    # si le voisin répond pas assez vite on va à l'origine
+CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 5 * 1024 * 1024))  # bytes
 AGING_PERIOD = 60.0  # seconds
 
 cache = DiskCache(CACHE_DIR, CACHE_CAPACITY, AGING_PERIOD)
 cache.start_aging_thread()
+peers.init(app, cache)
+
 
 # Un lock par clé pour éviter que plusieurs threads fetch le fichier en même temps
 # les clés sont supprimées si aucun thread n'attend pour dl le fichier(quand le dernier thread sort du lock)
@@ -55,16 +60,7 @@ def key_lock(key):
 
 
 def serve(f, key):
-    # Werkzeug closes the file object once the response has been sent
     return send_file(f, download_name=key)
-
-# fonction à probablement supprimer car elle transforme le serveur en proxy et c'est pas trop ce qu'on veut
-def stream_through(resp):
-    """buffering des fichiers envoyés par le serveur origin pou les transmettre sans les ajouter au cache"""
-    try:
-        yield from resp.iter_content(chunk_size=8192)
-    finally:
-        resp.close()
 
 ##################  GESTION D'ERREUR ##################################
 def tag(resp, state):
@@ -80,21 +76,20 @@ def error_response(status, reason):
     resp.headers["X-Error-Reason"] = reason 
     return tag(resp,"ERROR")
 
-def fetch_from_origin(key):
-    """récupère un fichier depuis le serveur origin et le met dans le cache,
-     sinon renvoie None si le fichier n'existe pas sur le serveur origin (404)
-      ou leve FetchError pour gerer les autres cause d'echec"""
+def fetch_from(base_url,key, timeout):
+    """base_url peut être l'origine (ORIGIN_URL) ou un pair (http://<pair>/_peer/get).
+    Renvoie la réponse à servir, None si absent de cette source, ou lève FetchError."""
     try:
-        resp = requests.get(f"{ORIGIN_URL}/{key}", timeout=ORIGIN_TIMEOUT, stream=True)
+        resp = requests.get(f"{base_url}/{key}", timeout=timeout, stream=True)
     except requests.RequestException:
-        raise FetchError(502,"Origin server inaccessible")
+        raise FetchError(502,"Source inaccessible")
 
-    if resp.status_code == 404: #pour fichier introuvable de l'origin
+    if resp.status_code == 404: #pour fichier introuvable à la source
        resp.close()
        return None
     if resp.status_code != 200: #erreur interne dans serveur
        resp.close()
-       raise FetchError(502, f"L'origin a répondu HTTP {resp.status_code}")
+       raise FetchError(502, f"La source a répondu HTTP {resp.status_code}")
     try:
         size = int(resp.headers["Content-Length"])
     except (KeyError, ValueError):
@@ -106,10 +101,7 @@ def fetch_from_origin(key):
         raise FetchError(507, "Fichier trop volumineux")
 
     # 1. Réservation de l'espace dans le cache (purge LFU si nécessaire)
-    # à potentiellement changer pour enlever stream_through
     if not cache.reserve(size):
-        # si le fichier est trop gros pour le cache, on le transmet directement depuis le buffer sans l'ajouter au cache
-        #return Response(stream_through(resp), content_type=resp.headers.get("Content-Type"))
         resp.close()
         raise FetchError(503, "Cache complet, réessayez plus tard")
 
@@ -121,23 +113,41 @@ def fetch_from_origin(key):
             for chunk in resp.iter_content(chunk_size=8192):
                 f.write(chunk)
                 written += len(chunk)
-        if written != size:                 # truncated or inconsistent download
+        if written != size:                 # téléchargement interrompu ou incomplet
             raise OSError("size mismatch")
     except (requests.RequestException, OSError):
-        cache.release(size)                 # give the reserved space back
+        cache.release(size)                 # rend l'espace réservé dans le cache
         try:
             os.remove(tmp)
         except OSError:
             pass
-        raise FetchError(502,"Téléchargement depuis l'origin échoué ou interrompu")
+        raise FetchError(502,"Téléchargement depuis la source échoué ou interrompu")
     finally:
         resp.close()
 
     # 3. Renommage du fichier temporaire pour le mettre dans le cache et le renvoyer au client
     f = cache.commit(key, tmp, size)
+    if f:
+        peers.announce("announce", key) # On informe les voisins qu'on a un nouveau fichier
     return serve(f, key) if f else None
 
-
+def fetch_from_peers(key):
+    """Cherche un voisin qui détient le fichier. Renvoie la réponse ou None"""
+    holders = peers.table.holders(key)
+    random.shuffle(holders)                # répartit la charge entre pairs (un peu overkill pour deux voisins)
+    for peer in holders:
+        try:
+            resp = fetch_from(f"http://{peer}/_peer/get", key, PEER_TIMEOUT)
+        except FetchError as e:
+            if e.status in (503, 507):     # problème LOCAL (cache plein ou fichier trop gros)
+                raise                 
+            peers.table.remove(key, peer)  # pair non joignable ou entrée périmée?
+            continue
+        if resp is None:                   # si le pair n'a plus le fichier
+            peers.table.remove(key, peer)
+            continue
+        return resp
+    return None
 
 
 @app.route("/")
@@ -146,7 +156,7 @@ def index():
 
 @app.route("/<path:filename>")
 def get_file(filename):
-    """ Renvoie le fichier demandé, soit depuis le cache, soit depuis le serveur origin.
+    """ Renvoie le fichier demandé, soit depuis le cache, soit depuis un voisin ou l'origine.
         Si le fichier n'existe pas, renvoie une image par défaut (404)."""
 
     #verifie en local si le fichier est present avant de demander au serveur origin
@@ -163,11 +173,15 @@ def get_file(filename):
         if f:
             return tag(serve(f, filename), "HIT")
         try:
-            response = fetch_from_origin(filename)
+            response = fetch_from_peers(filename)          # 1) pairs
+            state = "PEER"
+            if response is None:                           # 2) origine
+                response = fetch_from(ORIGIN_URL, filename, ORIGIN_TIMEOUT)
+                state = "MISS"
         except FetchError as e:
             return error_response(e.status, e.reason)
         if response:
-            return tag(response, "MISS")
+            return tag(response, state)
 
     resp = send_from_directory(FILES_DIR, DEFAULT_IMAGE)
     resp.status_code = 404
@@ -178,10 +192,8 @@ def purge(name):
     """Appelé par l'origin quand un fichier a été remplacé : retire l'ancienne version du cache."""
     with key_lock(name): # evite le cas ou le fichier est en cours de telechargement pour suppr après
         purged = cache.purge(name)
-    if purged:
-        msg = "purged"
-    else:
-        msg = "not in cache"
+    peers.table.remove(name)  # les versions des voisins sont aussi obsolètes.
+    msg = "purged" if purged else "not in cache"
     return Response(f"200 | {msg}\n", status=200, mimetype="text/plain")
 
 if __name__ == "__main__":

@@ -1,15 +1,5 @@
 # A faire
-
-## Phase 2
-### Surrogate
-- thread qui gère les updates : quand il reçoit un message de l'origine qui lui dit qu'u fichier est obsolète et a une nouvelle version, il le supprime de son cache (si il l'a dans son cache et que personne n'est en train de le dl) -> kathleen
-
-### Origin
-- fonction DB_update : ajouter IP surrogates, tester la fonction + recheck les potentiels conflits de verrou
-- gestion de codes d'erreur détaillés et pas juste 404 sur les échanges avec le surrogate -> kathleen
-
 ### Autre
-- verification correspondance/convention de nommage paramètres clés/fichiers/hash entre les codes (en partie 3)
 - clean des commentaires de code
 
 ## Phase 3

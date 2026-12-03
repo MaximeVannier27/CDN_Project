@@ -30,6 +30,9 @@ Cache disque thread-safe pour le surrogate : relie le noyau LFU (lfu_core.py) au
     téléchargement échoué
     ↓
     release(size)
+- Partage avec les autres edges (peers.py) :
+    on_evict(key) est appelé (HORS verrou) pour chaque fichier retiré par éviction LFU
+    ou par vieillissement ; purge() n'appelle PAS on_evict (l'appelant annonce lui-même).
 """
 import hashlib
 import logging
@@ -53,6 +56,7 @@ class DiskCache:
         self.core = LFUCache(capacity)
         self.lock = threading.Lock() #empeche 2 threads de modifier le cache en même temps
         self.reserved = 0                 # octets promis aux téléchargements en cours
+        self.on_evict = None              # callback(key) appelé pour chaque clé évincée (renseigné par peers.init)
         self._stop = threading.Event()
         self._wipe()
 
@@ -80,25 +84,45 @@ class DiskCache:
             except FileNotFoundError:
                 pass
 
+    def _notify_evicted(self, keys):
+        """Prévient les peers des clés retirées. À appeler HORS verrou : le callback
+        ne doit pas bloquer le cache."""
+        cb = self.on_evict
+        if cb:
+            for k in keys:
+                cb(k)
     # ------------------------------------------------------------------- lecture
-    def open(self, key):
-        """Hit : incrémente la fréquence et renvoie un fichier ouvert (à fermer par
-        l'appelant). Miss : renvoie None."""
+    def open(self, key, count=True):
+        """Hit : incrémente la fréquence (sauf count=False)  et renvoie un fichier ouvert (à fermer par
+        l'appelant). Miss : renvoie None.
+        count=False permet de lire un fichier pour le servir à un voisin sans que ça compte comme un hit"""
         with self.lock:
-            if not self.core.get(key):
+            if count:
+                found = self.core.get(key)
+            else:
+                found = key in self.core.cacheMap   # lecture sans toucher à la fréquence
+            if not found:
                 return None
             try:
                 return open(self._path(key), "rb")
             except FileNotFoundError:           # incohérence disque/mémoire : on se corrige
                 self.core.remove(key)
                 return None
+
+    def keys(self):
+        """Clés actuellement en cache (pour la resynchronisation des pairs)."""
+        with self.lock:
+            return list(self.core.cacheMap.keys())
+
     def purge(self, key):
-        """Supprime un fichier du cache (noyau + disque). Renvoie True s'il y était."""
+        """Supprime un fichier du cache (noyau + disque). Renvoie True s'il y était.
+        N'appelle pas on_evict : l'appelant (route /purge) annonce le retrait."""
         with self.lock:
             if not self.core.remove(key):
                 return False
             self._delete([key])
             return True
+
     # ------------------------------------------------------------------ écriture
     def reserve(self, size):
         """
@@ -112,10 +136,11 @@ class DiskCache:
             if evicted is None:
                 return False
             self._delete(evicted)
-            if evicted:
-                log.info("EVICT %s", " ".join(evicted))
             self.reserved += size
-            return True
+        if evicted:
+            log.info("EVICT %s", " ".join(evicted))
+            self._notify_evicted(evicted)
+        return True
 
     def release(self, size):
         """Annule une réservation (téléchargement échoué)."""
@@ -137,11 +162,14 @@ class DiskCache:
             self.reserved -= size
             ok, evicted = self.core.put(key, size)   # la place est garantie par reserve()
             self._delete(evicted)
-            if not ok:                                # ne devrait jamais arriver
+            if ok:
+                os.replace(tmp, self._path(key))
+                f = open(self._path(key), "rb")
+            else:                                     # ne devrait en théorie pas arriver
                 os.remove(tmp)
-                return None
-            os.replace(tmp, self._path(key))
-            return open(self._path(key), "rb")
+                f = None
+        self._notify_evicted(evicted)
+        return f
 
     # --------------------------------------------------------- vieillissement / purge
     def age(self):
@@ -150,6 +178,7 @@ class DiskCache:
             purged = self.core.age()
             self._delete(purged)
         log.info("AGE purged=%s", " ".join(purged) if purged else "-")
+        self._notify_evicted(purged)
         return purged
 
     def start_aging_thread(self):

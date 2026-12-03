@@ -7,6 +7,17 @@ echo "=== Initialisation de la machine : $HOST ==="
 # Emplacement du fichier CSV dans le conteneur
 CSV_FILE="/app/plan_adressage.csv"
 
+# Extraction de la liste des peers pour le partaage d'entrée de cache (autres SE du même cluster)
+GROUP=${HOST:2:1}
+PEERS=$(awk -F, -v host="$HOST" -v g="$GROUP" '
+  $1 ~ "^SE" g "[0-9]+$" && $1 != host && $2 == "eth1" { print $3 }
+' "$CSV_FILE" | paste -sd, -)
+export PEERS
+
+SELF_ADDR=$(grep -E "^${HOST},eth1," "$CSV_FILE" | cut -d, -f3) # adresse eth1 pour le partage de cache
+export SELF_ADDR
+
+
 # Fonction pour convertir un masque (ex: 255.255.255.0) en notation CIDR (ex: 24)
 mask2cidr() {
     nbits=0
