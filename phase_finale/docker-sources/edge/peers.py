@@ -12,6 +12,11 @@ import time
 import logging
 import requests
 from flask import Blueprint, abort, jsonify, request, send_file
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 log = logging.getLogger("peers")
 
 SELF_ADDR = os.environ.get("SELF_ADDR", "")

@@ -13,6 +13,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+log = logging.getLogger("edge")
+
 
 app = Flask(__name__)
 
@@ -136,6 +138,7 @@ def fetch_from_peers(key):
     random.shuffle(holders)                # répartit la charge entre pairs (un peu overkill pour deux voisins)
     for peer in holders:
         try:
+            log.info("Demande du fichier %s à %s", key, peer)
             resp = fetch_from(f"http://{peer}/_peer/get", key, PEER_TIMEOUT)
         except FetchError as e:
             if e.status in (503, 507):     # problème LOCAL (cache plein ou fichier trop gros)
@@ -162,13 +165,15 @@ def get_file(filename):
     local = safe_join(FILES_DIR, filename)
     if local and os.path.isfile(local):
         return tag(send_from_directory(FILES_DIR, filename), "LOCAL")
-
-    f = cache.open(filename)   # <- l'incrementation du hit se fait la si le fichier est trouve          
+    
+    # l'incrementation du hit se fait lors de cache.open si le fichier est trouve   
+    f = cache.open(filename)          
     if f:
-        return tag(serve(f, filename), "HIT")
+        return tag(serve(f, filename), "HIT") 
 
-    with key_lock(filename): # ce lock permet d'éviter deux téléchargement simultanés
-        f = cache.open(filename)            # vérifie que depuis l'attente du lock un autre thread n'a pas déjà fetch le fichier et l'a mis dans le cache
+    # double-check locking = on vérifie que personne n'a fetch le fichier pendant qu'on a vu qu'il n'était pas dans le cache
+    with key_lock(filename): # le lock permet d'éviter deux téléchargement simultanés si le fichier est absent du cache
+        f = cache.open(filename)            # on vérifie aussi que depuis l'attente du lock un autre thread n'a pas déjà fetch le fichier et l'a mis dans le cache
         if f:
             return tag(serve(f, filename), "HIT")
         try:
@@ -189,6 +194,7 @@ def get_file(filename):
 @app.route("/purge/<path:name>", methods=["POST"])
 def purge(name):
     """Appelé par l'origin quand un fichier a été remplacé : retire l'ancienne version du cache."""
+    log.info("L'origine a annoncé l'obsolescence de %s", name)
     with key_lock(name): # evite le cas ou le fichier est en cours de telechargement pour suppr après
         purged = cache.purge(name)
     peers.table.remove(name)  # les versions des voisins sont aussi obsolètes.
