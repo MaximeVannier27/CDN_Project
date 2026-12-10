@@ -156,6 +156,7 @@ def peer_get(key):
     f = _cache.open(key, count=False)
     if not f:
         abort(404)
+    log.info("%s servi au voisin %s", key, request.remote_addr)
     return send_file(f, download_name=key)
 
 

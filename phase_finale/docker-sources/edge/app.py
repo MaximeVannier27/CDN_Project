@@ -24,7 +24,7 @@ DEFAULT_IMAGE = "error_default.jpg"
 ORIGIN_URL = os.environ.get("ORIGIN_URL", "http://100.100.100.1")  
 ORIGIN_TIMEOUT = (5, 30)  # 5s connexion, 30s par lecture de bloc
 CACHE_CAPACITY = int(os.environ.get("CACHE_CAPACITY", 100* 1024))  # 100 ko
-PEER_TIMEOUT = (1, 10)    # si le voisin répond pas assez vite on va à l'origine
+PEER_TIMEOUT = (5, 30)    # si le voisin répond pas assez vite on va à l'origine
 AGING_PERIOD = 60.0  # seconds
 
 cache = DiskCache(CACHE_DIR, CACHE_CAPACITY, AGING_PERIOD)
