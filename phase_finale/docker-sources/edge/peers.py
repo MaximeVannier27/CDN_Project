@@ -57,6 +57,11 @@ class PeerTable:
         with self._lock:
             return list(self._holders.get(key, ()))
 
+    def snapshot(self):
+        """pour afficher {clé: [pairs]}"""
+        with self._lock:
+            return {key: sorted(peers) for key, peers in self._holders.items()}
+
     def set_peer_keys(self, peer, keys):
         """Remplace ce qu'on sait d'un pair par la liste complète de ses clés."""
         keys = set(keys)
@@ -72,15 +77,8 @@ class PeerTable:
 
 table = PeerTable()
 
-
 # émission d'annonces vers les pairs
 _events = queue.Queue()
-
-
-def snapshot(self):
-    """pour afficher {clé: [pairs]}"""
-    with self._lock:
-        return {key: sorted(peers) for key, peers in self._holders.items()}
 
 def announce(event, key):
     """event = 'announce' (j'ai le fichier) ou 'withdraw' (je ne l'ai plus).
