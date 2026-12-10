@@ -9,13 +9,14 @@ import os
 import queue
 import threading
 import time
-
+import logging
 import requests
 from flask import Blueprint, abort, jsonify, request, send_file
+log = logging.getLogger("peers")
 
 SELF_ADDR = os.environ.get("SELF_ADDR", "")
 PEERS = [p for p in os.environ.get("PEERS", "").split(",") if p]
-print(PEERS)
+log.info("PEERS=%s SELF_ADDR=%s", PEERS, SELF_ADDR)
 # ['100.0.1.12', '100.0.1.13']
 
 NOTIFY_TIMEOUT = (1, 2)    # annonces : on ne s'acharne pas
@@ -118,14 +119,14 @@ def _sender():
 
 @bp.route("/announce/<path:key>", methods=["POST"])
 def recv_announce(key):
-    print(f"Annonce reçue de {_sender()} pour ajouter {key}")
+    log.info("Annonce reçue de %s pour ajouter %s", _sender(), key)
     table.add(key, _sender())
     return "", 204
 
 
 @bp.route("/withdraw/<path:key>", methods=["POST"])
 def recv_withdraw(key):
-    print(f"Annonce reçue de {_sender()} pour retirer {key}")
+    log.info("Annonce reçue de %s pour retirer %s", _sender(), key)
     table.remove(key, _sender())
     return "", 204
 
