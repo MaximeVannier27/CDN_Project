@@ -1,5 +1,5 @@
 # Projet CDN — Phase finale 5TC
-_Eloïne Vatteville, Maxime Vannier et Kathleen Somers_ 
+_Eloïne Vatteville-Réveillon, Maxime Vannier et Kathleen Somers_ 
 
 Projet  CDN dans GNS3 avec routage BGP, deux
 clusters d’edges et un serveur origine.  
