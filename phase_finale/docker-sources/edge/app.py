@@ -134,6 +134,7 @@ def fetch_from(base_url,key, timeout):
 
 def fetch_from_peers(key):
     """Cherche un voisin qui détient le fichier. Renvoie la réponse ou None"""
+    log.info("fetch_from_peers lancée")
     holders = peers.table.holders(key)
     random.shuffle(holders)                # répartit la charge entre pairs (un peu overkill pour deux voisins)
     for peer in holders:
@@ -177,9 +178,12 @@ def get_file(filename):
         if f:
             return tag(serve(f, filename), "HIT")
         try:
-            response = fetch_from_peers(filename)          # 1) pairs
+            # on demande au peers
+            response = fetch_from_peers(filename)
             state = "PEER"
-            if response is None:                           # 2) origine
+            if response is None:
+                log.info("Le fichier n'est pas présent chez les voisins, on le demande à l'origine")
+                # on demande à l'origine                      
                 response = fetch_from(ORIGIN_URL, filename, ORIGIN_TIMEOUT)
                 state = "MISS"
         except FetchError as e:

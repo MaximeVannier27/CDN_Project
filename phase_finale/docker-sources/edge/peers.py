@@ -77,6 +77,11 @@ table = PeerTable()
 _events = queue.Queue()
 
 
+def snapshot(self):
+    """pour afficher {clé: [pairs]}"""
+    with self._lock:
+        return {key: sorted(peers) for key, peers in self._holders.items()}
+
 def announce(event, key):
     """event = 'announce' (j'ai le fichier) ou 'withdraw' (je ne l'ai plus).
     Ne bloque pas : l'envoi réel est fait par un thread de fond."""
@@ -101,8 +106,10 @@ def _resync_once():
             r = requests.get(f"http://{peer}/_peer/keys", timeout=(1, 5))
             r.raise_for_status()
             table.set_peer_keys(peer, r.json())
+            log.info("Resynchronisation avec %s : %d clés", peer, len(r.json()))
+            log.info("Table des holders : %s", table.snapshot())
         except (requests.RequestException, ValueError):
-            pass           # on garde l'ancienne vue de ce pair
+            pass           # on garde les anciennes infos de ce pair
 
 
 def _resync_loop():
