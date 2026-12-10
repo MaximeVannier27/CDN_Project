@@ -158,7 +158,7 @@ def get_file(filename):
     """ Renvoie le fichier demandé, soit depuis le cache, soit depuis un voisin ou l'origine.
         Si le fichier n'existe pas, renvoie une image par défaut (404)."""
 
-    #verifie en local si le fichier est present avant de demander au serveur origin
+    #verifie en local si le fichier est present dans \data avant de check le cache (pour index.html et error_default.jpg)
     local = safe_join(FILES_DIR, filename)
     if local and os.path.isfile(local):
         return tag(send_from_directory(FILES_DIR, filename), "LOCAL")
