@@ -8,6 +8,7 @@ import threading
 from disk_cache import DiskCache
 from werkzeug.security import safe_join
 import peers 
+import hashlib
 
 logging.basicConfig(
     level=logging.INFO,
@@ -140,7 +141,7 @@ def fetch_from_peers(key):
     for peer in holders:
         try:
             log.info("Demande du fichier %s à %s", key, peer)
-            resp = fetch_from(f"http://{peer}/_peer/get", key, PEER_TIMEOUT)
+            resp = fetch_from(f"http://{peer}/_peer/get", hashlib.sha256(key.encode()).hexdigest(), PEER_TIMEOUT)
         except FetchError as e:
             if e.status in (503, 507):     # problème LOCAL (cache plein ou fichier trop gros)
                 raise                 
