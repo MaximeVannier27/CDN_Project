@@ -100,8 +100,10 @@ class DiskCache:
             if count:
                 found = self.core.get(key)
             else:
+                log.info("open(%s, count=False) : lecture sans toucher à la fréquence", key)
                 found = key in self.core.cacheMap   # lecture sans toucher à la fréquence
             if not found:
+                log.info("found n'a pas trouvé le fichier %s dans le cache", key)
                 return None
             try:
                 return open(self._path(key), "rb")

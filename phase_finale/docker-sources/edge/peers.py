@@ -91,11 +91,14 @@ def _notify_worker():
         event, key = _events.get()
         for peer in PEERS:
             try:
-                requests.post(f"http://{peer}/_peer/{event}/{key}",
-                              headers={"X-Peer-Addr": SELF_ADDR},
-                              timeout=NOTIFY_TIMEOUT)
-            except requests.RequestException:
-                pass       # pair injoignable : la resynchronisation rattrapera
+                r = requests.post(
+                    f"http://{peer}/_peer/{event}/{key}",
+                    headers={"X-Peer-Addr": SELF_ADDR},
+                    timeout=NOTIFY_TIMEOUT,
+                )
+                r.raise_for_status()
+            except requests.RequestException as exc:
+                log.warning("Echec %s(%s) vers %s : %s", event, key, peer, exc)
 
 
 def _resync_once():
@@ -122,9 +125,12 @@ bp = Blueprint("peers", __name__, url_prefix="/_peer")
 
 def _sender():
     peer = request.remote_addr
-    if peer not in PEERS:
-        abort(403)
-    return peer
+    claimed = request.headers.get("X-Peer-Addr", "")
+    if peer in PEERS:
+        return peer
+    if claimed in PEERS:
+        return claimed
+    abort(403)
 
 
 @bp.route("/announce/<path:key>", methods=["POST"])
@@ -154,8 +160,11 @@ def peer_get(key):
     f = _cache.open(key, count=False)
     if not f:
         abort(404)
-    log.info("%s servi au voisin %s", key, request.remote_addr)
-    return send_file(f, download_name=key)
+    size = os.fstat(f.fileno()).st_size
+    log.info("%s servi au voisin %s (%d octets)", key, request.remote_addr, size)
+    resp = send_file(f, download_name=key, conditional=False)
+    resp.headers["Content-Length"] = str(size)
+    return resp
 
 
 def init(app, cache):

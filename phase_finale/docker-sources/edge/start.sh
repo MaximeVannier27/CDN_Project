@@ -124,11 +124,14 @@ EOF
             echo "ATTENTION : Impossible d'extraire les informations BGP (IP ou Gateway manquante sur eth0) pour $HOST"
         fi
 
-        # Route dédiée vers le Serveur Origine (SO) via eth1
+        # Route dédiée vers le Serveur Origine (SO) via eth1 (interface g2/0 de CDN1 / CDN3)
+        #flag ssuivi relancement gns3
         if [ -n "$ETH1_IP" ]; then
             PREFIX=$(echo "$ETH1_IP" | cut -d. -f1-3)
-            SO_GW=$(awk -F',' -v p="$PREFIX." '$1 ~ /^CDN/ && index($3, p)==1 {gsub(/\r/,""); print $3; exit}' "$CSV_FILE")
-            [ -n "$SO_GW" ] && ip route add 100.100.100.0/24 via "$SO_GW" dev eth1 2>/dev/null || true
+            SO_GW=$(awk -F'[,\t ]+' -v p="$PREFIX." 'tolower($1) ~ /^cdn/ && index($3, p)==1 {gsub(/\r/,""); print $3; exit}' "$CSV_FILE")
+            [ -z "$SO_GW" ] && SO_GW="${PREFIX}.2"
+            echo "Ajout de la route SO 100.100.100.0/24 via $SO_GW (eth1)"
+            ip route replace 100.100.100.0/24 via "$SO_GW" dev eth1
         fi
     ;;
 esac

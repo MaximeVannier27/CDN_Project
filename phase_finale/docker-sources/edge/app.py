@@ -78,59 +78,78 @@ def error_response(status, reason):
     resp.headers["X-Error-Reason"] = reason 
     return tag(resp,"ERROR")
 
-def fetch_from(base_url,key, timeout):
+def fetch_from(base_url, key, timeout):
     """base_url peut être l'origine (ORIGIN_URL) ou un pair (http://<pair>/_peer/get).
     Renvoie la réponse à servir, None si absent de cette source, ou lève FetchError."""
     try:
         resp = requests.get(f"{base_url}/{key}", timeout=timeout, stream=True)
     except requests.RequestException:
-        raise FetchError(502,"Source inaccessible")
+        raise FetchError(502, "Source inaccessible")
 
-    if resp.status_code == 404: #pour fichier introuvable à la source
-       resp.close()
-       return None
-    if resp.status_code != 200: #erreur interne dans serveur
-       resp.close()
-       raise FetchError(502, f"La source a répondu HTTP {resp.status_code}")
-    try:
-        size = int(resp.headers["Content-Length"])
-    except (KeyError, ValueError):
+    if resp.status_code == 404:  # fichier introuvable à la source
         resp.close()
         return None
-
-    if size > cache.capacity: # on verifie avant le reserve 
+    if resp.status_code != 200:  # erreur interne dans serveur
         resp.close()
-        raise FetchError(507, "Fichier trop volumineux")
+        raise FetchError(502, f"La source a répondu HTTP {resp.status_code}")
 
-    # 1. Réservation de l'espace dans le cache (purge LFU si nécessaire)
-    if not cache.reserve(size):
-        resp.close()
-        raise FetchError(503, "Cache complet, réessayez plus tard")
+    raw_len = resp.headers.get("Content-Length")
+    size = int(raw_len) if raw_len and raw_len.isdigit() else None
 
-    # 2. téléchargement du contenu dans un fichier temporaire pour éviter qu'un client ne récupère le fichier incomplet
+    # 1. Réservation anticipée si Content-Length est présent
+    if size is not None:
+        if size > cache.capacity:
+            resp.close()
+            raise FetchError(507, "Fichier trop volumineux")
+        if not cache.reserve(size):
+            resp.close()
+            raise FetchError(503, "Cache complet, réessayez plus tard")
+
+    # 2. Téléchargement dans un fichier temporaire
     tmp = cache.tmp_path(key)
     try:
         written = 0
         with open(tmp, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
                 written += len(chunk)
-        if written != size:                 # téléchargement interrompu ou incomplet
+                if size is None and written > cache.capacity:
+                    raise FetchError(507, "Fichier trop volumineux")
+                f.write(chunk)
+        if size is not None and written != size:
             raise OSError("size mismatch")
-    except (requests.RequestException, OSError):
-        cache.release(size)                 # rend l'espace réservé dans le cache
+    except FetchError:
         try:
             os.remove(tmp)
         except OSError:
             pass
-        raise FetchError(502,"Téléchargement depuis la source échoué ou interrompu")
+        raise
+    except (requests.RequestException, OSError):
+        if size is not None:
+            cache.release(size)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise FetchError(502, "Téléchargement depuis la source échoué ou interrompu")
     finally:
         resp.close()
 
-    # 3. Renommage du fichier temporaire pour le mettre dans le cache et le renvoyer au client
+    # Réservation a posteriori si la réponse était en mode chunked (sans Content-Length)
+    if size is None:
+        size = written
+        if not cache.reserve(size):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise FetchError(503, "Cache complet, réessayez plus tard")
+
+    # 3. Mise en cache définitive, annonce aux pairs et envoi au client
     f = cache.commit(key, tmp, size)
     if f:
-        peers.announce("announce", key) # On informe les voisins qu'on a un nouveau fichier
+        peers.announce("announce", key)
     return serve(f, key) if f else None
 
 def fetch_from_peers(key):
@@ -141,7 +160,7 @@ def fetch_from_peers(key):
     for peer in holders:
         try:
             log.info("Demande du fichier %s à %s", key, peer)
-            resp = fetch_from(f"http://{peer}/_peer/get", hashlib.sha256(key.encode()).hexdigest(), PEER_TIMEOUT)
+            resp = fetch_from(f"http://{peer}/_peer/get", key, PEER_TIMEOUT)
         except FetchError as e:
             if e.status in (503, 507):     # problème LOCAL (cache plein ou fichier trop gros)
                 raise                 
