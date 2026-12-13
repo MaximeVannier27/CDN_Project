@@ -63,7 +63,7 @@ class PeerTable:
             return {key: sorted(peers) for key, peers in self._holders.items()}
 
     def set_peer_keys(self, peer, keys):
-        """Remplace ce qu'on sait d'un pair par la liste complète de ses clés."""
+        """Remplace ce qu'on sait d'un pair par ce qu'il nous a envoyé lors d'une resynchro"""
         keys = set(keys)
         with self._lock:
             for key in list(self._holders):
@@ -87,11 +87,12 @@ def announce(event, key):
 
 
 def _notify_worker():
+    """#file d'attente de requêtes announce ou withdraw à envoyer aux peers"""
     while True:
         event, key = _events.get()
         for peer in PEERS:
             try:
-                r = requests.post(
+                r = requests.post( 
                     f"http://{peer}/_peer/{event}/{key}",
                     headers={"X-Peer-Addr": SELF_ADDR},
                     timeout=NOTIFY_TIMEOUT,

@@ -63,7 +63,7 @@ class DiskCache:
     # ----------------------------------------------------------------- utilitaires
     def _wipe(self):
         """Le noyau est en mémoire : au démarrage, on supprime les fichiers laissés par
-        une exécution précédente (uniquement ceux qui portent NOTRE nommage)."""
+        une exécution précédente."""
         os.makedirs(self.dir, exist_ok=True)
         for name in os.listdir(self.dir):
             if _OURS.match(name):
@@ -129,8 +129,7 @@ class DiskCache:
     def reserve(self, size):
         """
         Réserve `size` octets en évinçant si nécessaire (LFU). True si la place est
-        garantie ; False si c'est impossible (fichier trop gros) : alors rien n'est évincé
-        et l'appelant sert le fichier sans le stocker.
+        garantie ; False si c'est impossible.
         Si True, il FAUT appeler commit() ou release().
         """
         with self.lock:

@@ -34,12 +34,12 @@ peers.init(app, cache)
 
 
 # Un lock par clé pour éviter que plusieurs threads fetch le fichier en même temps
-# les clés sont supprimées si aucun thread n'attend pour dl le fichier(quand le dernier thread sort du lock)
+# les clés sont supprimées si aucun thread n'attend pour dl le fichier (au moment où le dernier thread sort du lock)
 _inflight = {}                    # clé -> [lock, nombre de threads en attente]
 _inflight_guard = threading.Lock()
 
 class FetchError(Exception):
-    """Exception levée lorsqu'un téléchargement depuis l'origin échoue avec code HTTP."""
+    """Exception levée lorsqu'un téléchargement échoue avec code HTTP."""
     def __init__(self,status,reason):
         super().__init__(reason) 
         self.status = status
@@ -66,7 +66,7 @@ def serve(f, key):
 
 ##################  GESTION D'ERREUR ##################################
 def tag(resp, state):
-    """ajout d'un en-tête HTTP personnalisé (hit, miss, local, default).
+    """ajout d'un en-tête HTTP personnalisé (hit, peer, org, local, default).
     permet d'éviter de consulter les logs pour savoir si le fichier a été trouvé dans le cache ou pas, affiche dans le terminal du serveur"""
     resp.headers["X-Cache"] = state
     resp.headers["X-Served-By"] = os.environ.get("HOSTNAME", "?")
@@ -187,8 +187,7 @@ def get_file(filename):
     if local and os.path.isfile(local):
         return tag(send_from_directory(FILES_DIR, filename), "LOCAL")
     
-    # l'incrementation du hit se fait lors de cache.open si le fichier est trouve   
-    f = cache.open(filename)          
+    f = cache.open(filename) # l'incrementation du hit se fait lors de cache.open si le fichier est trouve    
     if f:
         return tag(serve(f, filename), "HIT") 
 
@@ -205,7 +204,7 @@ def get_file(filename):
                 log.info("Le fichier n'est pas présent chez les voisins, on le demande à l'origine")
                 # on demande à l'origine                      
                 response = fetch_from(ORIGIN_URL, filename, ORIGIN_TIMEOUT)
-                state = "MISS"
+                state = "ORG"
         except FetchError as e:
             return error_response(e.status, e.reason)
         if response:

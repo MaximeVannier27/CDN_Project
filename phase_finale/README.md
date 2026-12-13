@@ -9,8 +9,8 @@ clusters d’edges et un serveur origine.
 - C1 et C2 : deux clients situés dans des AS différents ;
 - User1, User2 et les routeurs Internet : le backbone et le routage
   eBGP/iBGP ;
-- SE11 à SE13 : premier cluster de serveurs edge, relié au CDN via `CDN1` ;
-- SE21 à SE23 : second cluster de serveurs edge, relié au CDN via `CDN3` ;
+- SE11 à SE13 : premier cluster de serveurs edge, relié au CDN via `CDN1`, communiquent entre eux sur le sous-réseau 100.0.1.0/24 et avec les clients sur 100.0.10.0/24 ;
+- SE21 à SE23 : second cluster de serveurs edge, relié au CDN via `CDN3`, communiquent entre eux sur le sous-réseau 100.0.2.0/24 et avec les clients sur 100.0.20.0/24 ;
 - SO : serveur d’origine à l’adresse privée `100.100.100.1` ;
 - CDN1, CDN2, CDN3 : routeurs de bordure du CDN.
 
@@ -25,7 +25,7 @@ Lorsqu’un client demande un fichier, un edge applique l’ordre suivant :
 1. fichier présent localement dans `/data` : `X-Cache: LOCAL` ;
 2. fichier dans le cache disque : `X-Cache: HIT` ;
 3. fichier disponible sur un edge voisin du même cluster : `X-Cache: PEER` ;
-4. téléchargement depuis l’origine `100.100.100.1` : `X-Cache: MISS` ;
+4. téléchargement depuis l’origine `100.100.100.1` : `X-Cache: ORG` ;
 5. fichier absent partout : image d’erreur 404.
 
 Chaque réponse contient également `X-Served-By`, avec le nom du serveur edge
@@ -39,9 +39,9 @@ qui a servi la requête.
 - réservation d’espace pendant les téléchargements pour éviter la surcharge ;
 - téléchargement vers un fichier temporaire puis commit ;
 - verrouillage par clé pour éviter les téléchargements concurrents ;
-- partage des clés de cache entre les edges du même cluster ;
+- les edges du même cluster partagent les clés qu'ils ajoutent ou enlèvent de leur cache;
 - resynchronisation complète des peers toutes les **60 secondes** ;
-- purge de toutes les copies lors d’une modification de l’origine ;
+- purge de toutes les copies lors d’une modification à l’origine ;
 - configuration réseau et iBGP automatisée au démarrage des containers ;
 - erreurs HTTP explicites avec en-têtes `X-Error-Reason`.
 
@@ -57,7 +57,7 @@ qui a servi la requête.
 4) Activer tous les noeuds dans GNS3
 
 
-## Uitlisation 
+## Utilisation 
 
 Ouvrir une console sur C1 ou C2, puis effectuer une requête vers l’adresse
 anycast :
@@ -90,7 +90,7 @@ curl -i http://100.0.0.1/k50.bin
 curl -i http://100.0.0.1/k50.bin
 ```
 
-- la première réponse doit être `MISS`, `PEER` ou `LOCAL` selon l’historique du
+- la première réponse doit être `ORG`, `PEER` ou `LOCAL` selon l’historique du
   serveur ;
 - la seconde réponse sur le même edge peut être `HIT`.
 
@@ -131,7 +131,7 @@ L’application edge expose également :
 | `GET /<fichier>` | Lecture depuis le cache, les peers ou l’origine |
 | `POST /purge/<fichier>` | Purge demandée par l’origine |
 | `POST /_peer/announce/<clé>` | Annonce qu’un edge possède une clé |
-| `POST /_peer/withdraw/<clé>` | Retrait d’une clé après éviction |
+| `POST /_peer/withdraw/<clé>` | Annonce du retrait d’une clé après éviction |
 | `GET /_peer/keys` | Liste des clés actuellement présentes localement |
 | `GET /_peer/get/<clé>` | Récupération uniquement depuis le cache local |
 
