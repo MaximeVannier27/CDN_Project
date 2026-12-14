@@ -1,5 +1,5 @@
 """
-Cache disque thread-safe pour le surrogate : relie le noyau LFU (lfu_core.py) aux fichiers.
+Cache disque thread-safe pour le surrogate : relie le LFU (lfu_core.py) aux fichiers.
 
 - Un SEUL verrou protège le noyau, le compteur de réservations et les opérations sur les
   fichiers du cache. Chaque section critique dure quelques microsecondes : le téléchargement
@@ -60,7 +60,7 @@ class DiskCache:
         self._stop = threading.Event()
         self._wipe()
 
-    # ----------------------------------------------------------------- utilitaires
+    
     def _wipe(self):
         """Le noyau est en mémoire : au démarrage, on supprime les fichiers laissés par
         une exécution précédente."""
@@ -91,7 +91,7 @@ class DiskCache:
         if cb:
             for k in keys:
                 cb(k)
-    # ------------------------------------------------------------------- lecture
+    # lecture
     def open(self, key, count=True):
         """Hit : incrémente la fréquence (sauf count=False)  et renvoie un fichier ouvert (à fermer par
         l'appelant). Miss : renvoie None.
@@ -125,7 +125,7 @@ class DiskCache:
             self._delete([key])
             return True
 
-    # ------------------------------------------------------------------ écriture
+    # écriture
     def reserve(self, size):
         """
         Réserve `size` octets en évinçant si nécessaire (LFU). True si la place est
@@ -194,7 +194,7 @@ class DiskCache:
     def stop(self):
         self._stop.set()
 
-    # ----------------------------------------------------------------- observation
+    # observation
     def snapshot(self):
         with self.lock:
             files = sorted(((k, n.size, n.cnt) for k, n in self.core.cacheMap.items()),

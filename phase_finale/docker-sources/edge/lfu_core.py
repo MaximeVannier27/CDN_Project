@@ -1,15 +1,16 @@
 """
-Noyau LFU à buckets (listes doublement chaînées), capacité en bytes.
+LFU à buckets (listes doublement chaînées), capacité en octets
 
 - un noeud = (key,taille_fichier,cnt (freq), pointeurs suivants/précédents)
 - get / put / remove / age / make_room (méthodes publiques)
-- À fréquence égale, l'éviction retire le dernier nœud du bucket (LRU).
+- À fréquence égale, l'éviction retire le dernier nœud du bucket (tail de la liste), cela revient à un LRU
 
 Stratégie de vieillissement :
-- age() divise les fréquences par 2 (division entière).
-- Les nœuds de l'ancienne fréquence la plus élevée passent en premier
-  dans chaque bucket fusionné.
-- L'ordre interne de chaque ancien bucket est conservé.
+- age() divise les fréquences par 2 
+- Les nœuds de l'ancienne fréquence la plus élevée passent en premier dans chaque bucket fusionné
+    exemple : ancien freq 7 : A -> B, ancien freq 6 : C -> D
+              nouveau freq 3 : A -> B -> C -> D
+- L'ordre interne de chaque ancien bucket est conservé
 
 """
 
@@ -20,7 +21,7 @@ class Node:
     def __init__(self, key, size, cnt=1):
         self.key = key #chemin du fichier
         self.size = size
-        self.cnt = cnt
+        self.cnt = cnt #nombre de hit
         self.prev = None
         self.next = None
 
@@ -33,10 +34,13 @@ class LFUCache:
         self.freqMap = {}    # dictionnaire fréquence -> (head, tail)
         self.minFreq = 0
 
-    # ------------------------------------------------------------ méthodes publiques
+    # méthodes publiques
 
     def get(self, key):
-        """Hit : incrémente la fréquence. Miss : renvoie False."""
+        """
+        Hit : incrémente la fréquence
+        Miss : renvoie False
+        """
         node = self.cacheMap.get(key)
         if node is None:
             return False
@@ -46,10 +50,10 @@ class LFUCache:
 
     def put(self, key, size):
         """
-        Insère (ou met à jour) un fichier de `size` octets.
-        Renvoie (stocké: bool, évincés: list[clé]).
-        - fichier plus grand que la capacité : refusé, rien n'est modifié.
-        - sinon on supprime les fichiers en boucle (LFU, puis le moins récent) jusqu'à avoir la place.
+        Insère (ou met à jour) un fichier de size octets
+        Renvoie (stocké: bool, évincés: list[clé])
+        - fichier plus grand que le cache : refusé, rien n'est modifié
+        - sinon on supprime les fichiers en boucle (LFU, puis le moins récent) jusqu'à avoir la place
         """
 
         #fichier trop grand
@@ -57,7 +61,7 @@ class LFUCache:
             return False, []
 
         cnt = 1
-        # mise à jour : on retire l'ancienne version, elle repart avec cnt + 1
+        # mise à jour : on retire l'ancienne version avec unlink, elle repart avec cnt + 1
         old = self.cacheMap.get(key)
         if old is not None:
             cnt = old.cnt + 1
@@ -80,23 +84,25 @@ class LFUCache:
       
     def make_room(self, size, extra=0):
         """
-        Évince (LFU, puis le moins récent) jusqu'à ce que used + extra + size <= capacité.
-        `extra` = octets déjà promis à des téléchargements en cours (réservations).
+        Évince (LFU, puis le moins récent) jusqu'à ce que used + extra + size <= capacité
+        extra = octets déjà promis à des téléchargements en cours (réservations)
         Renvoie la liste des clés évincées, ou None si c'est impossible même en vidant
-        tout le cache (dans ce cas RIEN n'est évincé).
+        tout le cache (dans ce cas RIEN n'est évincé)
         """
         if extra + size > self.capacity:
             return None
         evicted = []
-        while self.used + extra + size > self.capacity:
+        while self.used + extra + size > self.capacity: # on fait du ménage dans le cache pour nouveau fichier
             victim = self.freqMap[self.minFreq][1].prev   # queue du bucket minFreq
             evicted.append(victim.key)
             self._unlink(victim)
         return evicted
 
     def remove(self, key):
-        """Supprime un fichier précis. Renvoie True s'il existait.
-           pour permettre à la classe DiskCache de supprimer le fichier correspondant."""
+        """
+        Supprime un fichier précis. Renvoie True s'il existait.
+        C'est pour permettre à la classe DiskCache de supprimer le fichier correspondant.
+           """
         node = self.cacheMap.get(key)
         if node is None:
             return False
@@ -123,6 +129,7 @@ class LFUCache:
 
         Renvoie les clés purgées pour permettre à la classe DiskCache
         de supprimer les fichiers correspondants.
+        Reutilise dans DiskCache dans la méthode du même nom
         """
         purged = []
 
@@ -177,13 +184,13 @@ class LFUCache:
     def __len__(self):
         return len(self.cacheMap)
 
-    # ------------------------------------------------------------- méthodes internes 
+    # méthodes internes 
 
     def _add(self, node, freq):
         """
         Insère le nœud juste après head :
         le premier nœud est celui qui sera évincé en dernier à fréquence
-        égale, et le dernier nœud est la prochaine victime.
+        égale, et le dernier nœud est la prochaine victime
         """
         if freq not in self.freqMap:
             head = Node(None, 0, 0)
@@ -210,7 +217,7 @@ class LFUCache:
         head, tail = self.freqMap[node.cnt]
 
         if head.next is tail:
-            del self.freqMap[node.cnt]
+            del self.freqMap[node.cnt] #suppr bucket
             return True
 
         return False
