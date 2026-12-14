@@ -100,18 +100,3 @@ DB_update nouveau.bin 128
 # La taille doit être un entier strictement positif.
 ```
 
-## Résumé des endpoints internes
-
-L’application edge expose :
-
-| Endpoint | Description |
-| --- | --- |
-| `GET /<fichier>` | Lecture depuis le cache, les peers ou l’origine |
-| `POST /purge/<fichier>` | Purge demandée par l’origine |
-| `POST /_peer/announce/<clé>` | Annonce qu’un edge possède une clé |
-| `POST /_peer/withdraw/<clé>` | Annonce du retrait d’une clé après éviction |
-| `GET /_peer/keys` | Liste des clés actuellement présentes localement |
-| `GET /_peer/get/<clé>` | Récupération uniquement depuis le cache local |
-
-Les annonces de peers sont authentifiées par l’adresse distante et limitées aux adresses `PEERS` calculées par `start.sh`.
-
