@@ -1,5 +1,6 @@
 term=$(basename "$(readlink -f "$(command -v x-terminal-emulator)")")
 mode="--window"
+#si y'a pas le bon terminal c 'est mort mais nrmlt j'ai tout pris en compte
 
 while read -r name id; do
   case "$term" in
@@ -15,8 +16,8 @@ while read -r name id; do
     konsole*)
       konsole --new-tab -p tabtitle="$name" -e docker exec -it "$id" /bin/sh &
       ;;
-    *)
-      echo "Terminal non reconnu ($term) — utilisez tmux : sudo apt install -y tmux"
+    *) #là ça peut merder mais hasul
+      echo "Terminal non reconnu ($term)"
       break
       ;;
   esac

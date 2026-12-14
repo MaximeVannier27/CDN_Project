@@ -4,21 +4,9 @@ set -e
 HOST=$(hostname)
 echo "=== Initialisation de la machine : $HOST ==="
 
-# Emplacement du fichier CSV dans le conteneur
 CSV_FILE="/app/plan_adressage.csv"
 
-# Extraction de la liste des peers pour le partaage d'entrée de cache (autres SE du même cluster)
-GROUP=${HOST:2:1}
-PEERS=$(awk -F, -v host="$HOST" -v g="$GROUP" '
-  $1 ~ "^SE" g "[0-9]+$" && $1 != host && $2 == "eth1" { print $3 }
-' "$CSV_FILE" | paste -sd, -)
-export PEERS
-
-SELF_ADDR=$(grep -E "^${HOST},eth1," "$CSV_FILE" | cut -d, -f3) # adresse eth1 pour le partage de cache
-export SELF_ADDR
-
-
-# Fonction pour convertir un masque (ex: 255.255.255.0) en notation CIDR (ex: 24)
+# Conversion d'un masque (ex: 255.255.255.0) en préfixe CIDR (ex: 24)
 mask2cidr() {
     nbits=0
     OLDIFS=$IFS
@@ -41,26 +29,19 @@ mask2cidr() {
 }
 
 if [ -f "$CSV_FILE" ]; then
-    # Recherche toutes les lignes du CSV correspondant au hostname courant
-    # Supporte les séparateurs virgule ou tabulation/espace
-    grep -E "^${HOST}[,\t ]" "$CSV_FILE" | while IFS=',	 ' read -r NODE IFACE IP MASK GW REST; do
-        
-        # Ignorer si la ligne est vide ou mal formée
-        [ -z "$IFACE" ] && continue
-
-        # Conversion du masque en prefix CIDR
+    awk -F',' -v host="$HOST" '
+      { gsub(/\r/, "") }
+      $1 == host && $2 != "" { print $2 "|" $3 "|" $4 "|" $5 }
+    ' "$CSV_FILE" | while IFS='|' read -r IFACE IP MASK GW; do
         CIDR=$(mask2cidr "$MASK")
-
         echo "Configuration de $IFACE : $IP/$CIDR"
 
-        # Activation de l'interface et attribution de l'IP
         ip link set "$IFACE" up
-        ip addr add "${IP}/${CIDR}" dev "$IFACE"
+        ip addr replace "${IP}/${CIDR}" dev "$IFACE"
 
-        # Ajout de la passerelle par défaut si elle est spécifiée dans le CSV
         if [ -n "$GW" ] && [ "$GW" != "-" ]; then
-            echo "Ajout de la route par défaut via $GW"
-            ip route add default via "$GW" dev "$IFACE" 2>/dev/null || true
+            echo "Ajout de la route par défaut via $GW ($IFACE)"
+            ip route replace default via "$GW" dev "$IFACE"
         fi
     done
 else
@@ -68,12 +49,10 @@ else
     exit 1
 fi
 
-# Désactiver le filtrage strict des paquets (rp_filter)
+# Paramètres noyau pour Anycast et routage asymétrique
 sysctl -w net.ipv4.conf.all.rp_filter=0 2>/dev/null || true
 sysctl -w net.ipv4.conf.eth0.rp_filter=0 2>/dev/null || true
 sysctl -w net.ipv4.conf.eth1.rp_filter=0 2>/dev/null || true
-
-# Empêcher les conteneurs de répondre aux requêtes ARP pour l'IP de la loopback
 sysctl -w net.ipv4.conf.all.arp_ignore=1 2>/dev/null || true
 sysctl -w net.ipv4.conf.all.arp_announce=2 2>/dev/null || true
 
@@ -82,16 +61,34 @@ for iface in eth0 eth1; do
     ethtool -K "$iface" tso off gso off gro off 2>/dev/null || true
 done
 
-
-#CONFIGURATION FRR & ROUTAGE SO
+# Configuration spécifique aux Surrogate Edges (SE1x et SE2x)
 case "$HOST" in
     SE*)
+        GROUP=$(printf '%s' "$HOST" | cut -c3)
+
+        PEERS=$(awk -F',' -v host="$HOST" -v g="$GROUP" '
+          { gsub(/\r/, "") }
+          $1 ~ "^SE" g "[0-9]+$" && $1 != host && $2 == "eth1" { print $3 }
+        ' "$CSV_FILE" | paste -sd, -)
+        export PEERS
+
+        SELF_ADDR=$(awk -F',' -v host="$HOST" '
+          { gsub(/\r/, "") }
+          $1 == host && $2 == "eth1" { print $3; exit }
+        ' "$CSV_FILE")
+        export SELF_ADDR
+
+        TRANSIT_IP=$(awk -F',' -v host="$HOST" '
+          { gsub(/\r/, "") }
+          $1 == host && $2 == "eth0" { print $3; exit }
+        ' "$CSV_FILE")
+
+        BGP_NEIGHBOR=$(awk -F',' -v host="$HOST" '
+          { gsub(/\r/, "") }
+          $1 == host && $2 == "eth0" { print $5; exit }
+        ' "$CSV_FILE")
+
         echo "=== Génération dynamique de la configuration FRR (iBGP AS 100) ==="
-
-        TRANSIT_IP=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth0" {gsub(/\r/,""); print $3}' "$CSV_FILE")
-        BGP_NEIGHBOR=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth0" {gsub(/\r/,""); print $5}' "$CSV_FILE")
-        ETH1_IP=$(awk -F'[,\t ]+' -v host="$HOST" '$1==host && $2=="eth1" {gsub(/\r/,""); print $3}' "$CSV_FILE")
-
         LOCAL_AS="100"
 
         if [ -n "$TRANSIT_IP" ] && [ -n "$BGP_NEIGHBOR" ] && [ "$BGP_NEIGHBOR" != "-" ]; then
@@ -121,21 +118,26 @@ EOF
             sed -i 's/bgpd=no/bgpd=yes/g' /etc/frr/daemons
             /usr/lib/frr/frrinit.sh start
         else
-            echo "ATTENTION : Impossible d'extraire les informations BGP (IP ou Gateway manquante sur eth0) pour $HOST"
+            echo "ATTENTION : Impossible d'extraire les informations BGP pour $HOST"
         fi
 
-        # Route dédiée vers le Serveur Origine (SO) via eth1 (interface g2/0 de CDN1 / CDN3)
-        #flag ssuivi relancement gns3
-        if [ -n "$ETH1_IP" ]; then
-            PREFIX=$(echo "$ETH1_IP" | cut -d. -f1-3)
-            SO_GW=$(awk -F'[,\t ]+' -v p="$PREFIX." 'tolower($1) ~ /^cdn/ && index($3, p)==1 {gsub(/\r/,""); print $3; exit}' "$CSV_FILE")
-            [ -z "$SO_GW" ] && SO_GW="${PREFIX}.2"
-            echo "Ajout de la route SO 100.100.100.0/24 via $SO_GW (eth1)"
-            ip route replace 100.100.100.0/24 via "$SO_GW" dev eth1
+        # Route dédiée vers le Serveur Origine (SO) via eth1 (100.0.1.2 sur CDN1, 100.0.2.3 sur CDN3)
+        if [ -n "$SELF_ADDR" ]; then
+            PREFIX=$(printf '%s' "$SELF_ADDR" | cut -d. -f1-3)
+            SO_GW=$(awk -F',' -v p="$PREFIX." '
+              { gsub(/\r/, "") }
+              $1 ~ /^CDN/ && index($3, p) == 1 { print $3; exit }
+            ' "$CSV_FILE")
+
+            if [ -n "$SO_GW" ]; then
+                echo "Ajout de la route SO 100.100.100.0/24 via $SO_GW (eth1)"
+                ip route replace 100.100.100.0/24 via "$SO_GW" dev eth1
+            else
+                echo "ATTENTION : Passerelle SO introuvable dans $CSV_FILE pour le préfixe $PREFIX."
+            fi
         fi
     ;;
 esac
-
 
 # Copie des fichiers data et app vers un volume accessible depuis l'hôte
 mkdir -p /data /app
@@ -151,6 +153,5 @@ for f in /opt/data-src/*; do
     target="/data/$(basename "$f")"
     [ ! -e "$target" ] && cp "$f" "$target"
 done
-
 
 exec python3 /app/app.py
