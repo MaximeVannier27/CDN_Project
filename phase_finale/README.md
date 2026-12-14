@@ -28,6 +28,11 @@ Si le fichier est absent partout il enverra une image par défaut avec message d
 
 Chaque réponse contient `X-Served-By`, avec le nom du serveur edge qui a servi la requête.
 
+Par ailleurs, chaque SE dispose de deux interfaces:
+* __eth0__ : utilisée pour la distribution du contenu vers les clients
+* __eth1__ : utilisée pour les liens avec le SO (fetch de fichiers absents du cache + controle des version) et les PEERS (maintiens des tables de fichiers présents chez les voisins + fetch si absent du cache local)
+* __lo__: utilisée pour l'addresse anycast
+
 ## Stratégie de cache
 
 - Cache disque thread-safe limité à **100 Ko** par edge ;
@@ -47,7 +52,7 @@ Lorsqu'un fichier est mis à jour à l'origine, le SO envoie un message à tous 
 
 2) (facultatif) Lancer le script `.\portainer.sh` à la racine du projet pour monitorer les conteneurs sur `https://localhost:9443/`et récupérer la clé token en faisant `docker logs portainer`. Permet aussi d'accéder aux consoles et logs des conteneurs depuis l'interface portainer.
 
-3) Dans GNS3, faire ouvrir le projet et lancer tous les noeuds. Une fois fait, retourner dans le terminal et faites 'entrée'. Plusieurs onglets vont s'ouvrir correspondant au terminal de tous les noeuds hors routeurs (ces derniers s'ouvrent depuis GNS3), soit les cliends, les SE et le SO.
+3) Dans GNS3, faire ouvrir le projet et lancer tous les noeuds. Une fois fait, retourner dans le terminal et faites 'entrée'. Plusieurs onglets vont s'ouvrir correspondant au terminal de tous les noeuds hors routeurs (ces derniers s'ouvrent depuis GNS3), soit les clients, les SE et le SO.
 
 4) Attendre une petite minute le temps que BGP converge (vérifier avec des pings)
 
@@ -56,11 +61,13 @@ Lorsqu'un fichier est mis à jour à l'origine, le SO envoie un message à tous 
 Sur C1 et/ou C2:
 
 ```
-curl -v -D - -O http://100.0.0.1/<fichier.bin>
+curl -v -D - -O http://100.0.0.1/<fichier>
 ```
-<fichier.bin> à remplacer selon la liste des fichiers disponibles au paragraphe suivant.
+\<fichier> à remplacer selon la liste des fichiers disponibles au paragraphe suivant.
 
 Le résultat de cette requête permet de télécharger le fichier ciblé pour en vérifier l'intégrité avec un sha256sum (faire un "_sha256sum *_  " dans le /data du SO pour comparaison). Des informations sont aussi disponibles, notamment le nom du SE qui a traité la demande, ainsi que le tag HTTP correspondant à la méthode de récupération du fichier (voir __Comportement du CDN__).
+
+
 
 ## Mettre à jour l’origine
 
