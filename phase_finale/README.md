@@ -43,32 +43,24 @@ Lorsqu'un fichier est mis à jour à l'origine, le SO envoie un message à tous 
 
 ## Lancement
 
-1) Faire `.\lancement.sh` pour construire les trois images edge, origin et client. Les configurations réseau des serveurs seronts faites automatiquement lorsqu'ils seront démarrés dans GNS3.
+1) Dans un terminal, faire `.\lancement.sh` pour construire les trois images edge, origin et client. Les configurations réseau des serveurs seronts faites automatiquement lorsqu'ils seront démarrés dans GNS3.
 
 2) (facultatif) Lancer le script `.\portainer.sh` à la racine du projet pour monitorer les conteneurs sur `https://localhost:9443/`et récupérer la clé token en faisant `docker logs portainer`. Permet aussi d'accéder aux consoles et logs des conteneurs depuis l'interface portainer.
 
-3) Importer le fichier projet `.gns3project` et l'image des routeurs Cisco 7200
+3) Dans GNS3, faire ouvrir le projet et lancer tous les noeuds. Une fois fait, retourner dans le terminal et faites 'entrée'. Plusieurs onglets vont s'ouvrir correspondant au terminal de tous les noeuds hors routeurs (ces derniers s'ouvrent depuis GNS3), soit les cliends, les SE et le SO.
 
-4) Activer tous les noeuds dans GNS3
+4) Attendre une petite minute le temps que BGP converge (vérifier avec des pings)
 
 ## Utilisation 
 
-Ouvrir une console sur C1 ou C2, puis effectuer une requête vers l’adresse anycast :
+Sur C1 et/ou C2:
 
-```bash
-curl -i http://100.0.0.1/
-curl -i http://100.0.0.1/index.html
-curl -i http://100.0.0.1/k50.bin
-curl -O http://100.0.0.1/k100.bin
 ```
-
-- la réponse `ORG`, `PEER` ou `LOCAL`  `HIT`.
-
-Pour suivre précisément les changements, afficher les en-têtes :
-
-```bash
-curl -sI http://100.0.0.1/k50.bin
+curl -v -D - -O http://100.0.0.1/<fichier.bin>
 ```
+<fichier.bin> à remplacer selon la liste des fichiers disponibles au paragraphe suivant.
+
+Le résultat de cette requête permet de télécharger le fichier ciblé pour en vérifier l'intégrité avec un sha256sum (faire un "_sha256sum *_  " dans le /data du SO pour comparaison). Des informations sont aussi disponibles, notamment le nom du SE qui a traité la demande, ainsi que le tag HTTP correspondant à la méthode de récupération du fichier (voir __Comportement du CDN__).
 
 ## Mettre à jour l’origine
 
