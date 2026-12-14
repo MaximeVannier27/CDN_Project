@@ -172,7 +172,7 @@ class DiskCache:
         self._notify_evicted(evicted)
         return f
 
-    # --------------------------------------------------------- vieillissement / purge
+    # vieillissement / purge
     def age(self):
         """Une passe de vieillissement (fréquences / 2) + purge des fichiers inactifs."""
         with self.lock:
