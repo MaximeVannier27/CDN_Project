@@ -78,6 +78,16 @@ def error_response(status, reason):
     resp.headers["X-Error-Reason"] = reason 
     return tag(resp,"ERROR")
 
+def not_found_response():
+    resp = send_from_directory(FILES_DIR, DEFAULT_IMAGE)
+    resp.status_code = 404
+    resp.headers["X-Error-Reason"] = "File not found"
+    return tag(resp, "DEFAULT")
+
+@app.errorhandler(404)
+def not_found(e):
+    return not_found_response()
+
 def fetch_from(base_url, key, timeout):
     """base_url peut être l'origine (ORIGIN_URL) ou un pair (http://<pair>/_peer/get).
     Renvoie la réponse à servir, None si absent de cette source, ou lève FetchError."""
@@ -210,9 +220,7 @@ def get_file(filename):
         if response:
             return tag(response, state)
 
-    resp = send_from_directory(FILES_DIR, DEFAULT_IMAGE)
-    resp.status_code = 404
-    return tag(resp, "DEFAULT")
+    return not_found_response()
 
 @app.route("/purge/<path:name>", methods=["POST"])
 def purge(name):

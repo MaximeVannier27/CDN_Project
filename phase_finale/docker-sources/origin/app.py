@@ -7,6 +7,7 @@ from flask import Flask, send_from_directory, Response, abort
 
 app = Flask(__name__)
 FILES_DIR = "/data"
+DEFAULT_IMAGE = "error_default.jpg"
 
 
 def error_response(status, reason):
@@ -17,7 +18,10 @@ def error_response(status, reason):
 
 @app.errorhandler(404)
 def not_found(e):
-    return error_response(404, "File not found on origin")
+    resp = send_from_directory(FILES_DIR, DEFAULT_IMAGE)
+    resp.status_code = 404
+    resp.headers["X-Error-Reason"] = "File not found on origin"
+    return resp
 
 
 @app.errorhandler(500)
